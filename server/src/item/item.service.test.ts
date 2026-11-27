@@ -2,7 +2,7 @@ jest.mock('uuid', () => ({ v4: () => 'test-uuid' }))
 
 import type Redis from 'ioredis'
 import type { DataSource, Repository } from 'typeorm'
-import { ItemService } from './item.service'
+import { findWordPath, ItemService } from './item.service'
 import type { UserItemEntity } from './user-item.entity'
 import type { UserEntity } from '../user/user.entity'
 import type { GridPoolService } from '../grid-pool/grid-pool.service'
@@ -39,6 +39,25 @@ function createService(session: Record<string, string> = {}): ItemService {
     {} as DictionaryService,
   )
 }
+
+describe('findWordPath', () => {
+  const grid = [
+    ['甲', '乙'],
+    ['丙', '丁'],
+  ]
+
+  it('supports moving left', () => {
+    expect(findWordPath(grid, '乙甲')).toEqual([
+      { row: 0, col: 1 },
+      { row: 0, col: 0 },
+    ])
+  })
+
+  it('supports all eight directions', () => {
+    expect(findWordPath(grid, '乙丙')?.length).toBe(2)
+    expect(findWordPath(grid, '甲丁')?.length).toBe(2)
+  })
+})
 
 describe('ItemService configuration and mode guards', () => {
   it('registers exactly the five supported effects', () => {

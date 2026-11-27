@@ -25,11 +25,22 @@ export interface ItemConfig {
   bossOnly?: boolean
 }
 
+const GRID_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
+  [-1, -1],
+  [-1, 0],
+  [-1, 1],
+  [0, -1],
+  [0, 1],
+  [1, -1],
+  [1, 0],
+  [1, 1],
+]
+
 interface LevelCfg { id: string; boss?: boolean }
 
 const LEVELS = levelsConfig as LevelCfg[]
 
-interface GridPos {
+export interface GridPos {
   row: number
   col: number
 }
@@ -45,9 +56,8 @@ interface EffectRollback {
   found?: string[]
 }
 
-function findWordPath(grid: string[][], word: string): GridPos[] | null {
+export function findWordPath(grid: string[][], word: string): GridPos[] | null {
   const size = grid.length
-  const directions = [-1, -1, -1, 0, 0, 1, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1]
   const queue: Array<{ cell: GridPos; index: number; path: GridPos[]; used: Set<string> }> = []
   for (let row = 0; row < size; row += 1) {
     for (let col = 0; col < grid[row].length; col += 1) {
@@ -64,9 +74,9 @@ function findWordPath(grid: string[][], word: string): GridPos[] | null {
   for (let head = 0; head < queue.length; head += 1) {
     const current = queue[head]
     if (current.index === word.length) return current.path
-    for (let i = 0; i < 8; i += 1) {
-      const row = current.cell.row + directions[i * 2]
-      const col = current.cell.col + directions[i * 2 + 1]
+    for (const [dr, dc] of GRID_DIRECTIONS) {
+      const row = current.cell.row + dr
+      const col = current.cell.col + dc
       const key = `${row},${col}`
       if (row < 0 || col < 0 || row >= size || col >= grid[row].length) continue
       if (current.used.has(key) || grid[row][col] !== word[current.index]) continue
