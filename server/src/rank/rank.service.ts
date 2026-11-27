@@ -14,15 +14,26 @@ import { UPDATE_LEADERBOARD_SCRIPT } from '../game/redis-scripts'
 import { SeasonSettlementEntity } from './season-settlement.entity'
 import { AchievementService } from '../achievement/achievement.service'
 
+const SEASON_KEEP_RATIO = 0.6
+const SEASON_TOP_PERCENT = 1
+const SEASON_TOP10_PERCENT = 10
+const SEASON_DIAMOND_TOP = 500
+const SEASON_DIAMOND_TOP10 = 200
+const SEASON_DIAMOND_TIER5 = 100
+const SEASON_COIN_DEFAULT = 200
+// 必须按分数降序；settleRankSeason 的 SQL CASE 与 recalcTier 共用这份顺序。
+const RANK_TIER_SCORES: Array<[number, number]> = [
+  [1000, 5],
+  [600, 4],
+  [300, 3],
+  [100, 2],
+]
+
 /**
- * 1..5 为按分数晋级的段位，6/7 为赛季结算时按月榜百分位授予。
- * percentile 越小名次越靠前（0.01 = 前 1%）。
+ * 仅按分数映射 1..5 段位；6/7 段位由 settleRankSeason 的 SQL 按月榜百分位授予。
  */
-export function recalcTier(score: number, percentile?: number): number {
-  const baseTier = score >= 1000 ? 5 : score >= 600 ? 4 : score >= 300 ? 3 : score >= 100 ? 2 : 1
-  if (percentile !== undefined && percentile <= 0.01) return 7
-  if (percentile !== undefined && percentile <= 0.1) return 6
-  return baseTier
+export function recalcTier(score: number): number {
+  return RANK_TIER_SCORES.find(([threshold]) => score >= threshold)?.[1] ?? 1
 }
 
 export function calcRankDelta(myTier: number, oppTier: number, result: 'win' | 'lose' | 'draw'): number {
@@ -202,37 +213,81 @@ export class RankService {
             userCount: 0,
           }),
         )
-        const users = await manager.find(UserEntity)
-        const ranked = [...users].sort((a, b) => b.rankScore - a.rankScore)
-        for (let index = 0; index < ranked.length; index += 1) {
-          const user = ranked[index]
-          const percentile = ranked.length > 0 ? (index + 1) / ranked.length : 1
-          const newScore = Math.floor(user.rankScore * 0.6)
-          const newTier = recalcTier(newScore, percentile)
-          let coinReward = 0
-          let diamondReward = 0
-          if (percentile <= 0.01 || user.rankTier === 7) {
-            diamondReward = 500
-          } else if (percentile <= 0.1 || user.rankTier === 6) {
-            diamondReward = 200
-          } else if (user.rankTier === 5) {
-            diamondReward = 100
-          } else {
-            coinReward = 200
-          }
-          user.rankScore = newScore
-          user.rankTier = newTier
-          user.coins += coinReward
-          user.diamonds += diamondReward
-          await manager.save(user)
+        // 单条集合更新替代全表加载 + 逐用户 save，避免大事务内存和往返放大。
+        const tierCases = RANK_TIER_SCORES.map(
+          ([score, tier]) =>
+            `WHEN FLOOR(r.old_score * ${SEASON_KEEP_RATIO}) >= ${score} THEN ${tier}`,
+        ).join(' ')
+        // percentile = rn / total <= TOP / 100，等价于整数比较，避免除零/浮点边界。
+        const topCondition = `r.rn * 100 <= r.total * ${SEASON_TOP_PERCENT}`
+        const top10Condition = `r.rn * 100 <= r.total * ${SEASON_TOP10_PERCENT}`
+        const meta = manager.getRepository(UserEntity).metadata
+        const table = meta.tableName
+        const rankScore = meta.findColumnWithPropertyName('rankScore')?.databaseName ?? 'rankScore'
+        const rankTier = meta.findColumnWithPropertyName('rankTier')?.databaseName ?? 'rankTier'
+        const coins = meta.findColumnWithPropertyName('coins')?.databaseName ?? 'coins'
+        const diamonds = meta.findColumnWithPropertyName('diamonds')?.databaseName ?? 'diamonds'
+        const [summary] = await manager.query<
+          Array<{ total: number; updated: number; top: number }>
+        >(`
+          WITH ranked AS (
+            SELECT
+              id,
+              "${rankTier}" AS old_tier,
+              "${rankScore}" AS old_score,
+              ROW_NUMBER() OVER (ORDER BY "${rankScore}" DESC, id ASC) AS rn,
+              COUNT(*) OVER() AS total
+            FROM "${table}"
+          ),
+          updated AS (
+            UPDATE "${table}" u SET
+              "${rankScore}" = FLOOR(r.old_score * ${SEASON_KEEP_RATIO})::int,
+              "${rankTier}" = CASE
+                WHEN ${topCondition} THEN 7
+                WHEN ${top10Condition} THEN 6
+                ${tierCases}
+                ELSE 1
+              END,
+              "${coins}" = u."${coins}" + CASE
+                WHEN ${topCondition}
+                  OR r.old_tier = 7
+                  OR ${top10Condition}
+                  OR r.old_tier IN (6, 5)
+                THEN 0
+                ELSE ${SEASON_COIN_DEFAULT}
+              END,
+              "${diamonds}" = u."${diamonds}" + CASE
+                WHEN ${topCondition} OR r.old_tier = 7 THEN ${SEASON_DIAMOND_TOP}
+                WHEN ${top10Condition} OR r.old_tier = 6 THEN ${SEASON_DIAMOND_TOP10}
+                WHEN r.old_tier = 5 THEN ${SEASON_DIAMOND_TIER5}
+                ELSE 0
+              END
+            FROM ranked r
+            WHERE u.id = r.id
+            RETURNING 1
+          )
+          SELECT
+            (SELECT COUNT(*) FROM ranked)::int AS total,
+            (SELECT COUNT(*) FROM updated)::int AS updated,
+            (SELECT COALESCE(MAX(old_score), 0) FROM ranked)::int AS top
+        `)
+        if (!summary || !Number.isFinite(Number(summary.total))) {
+          throw new Error('rank season settlement returned no summary')
+        }
+        const total = Number(summary.total)
+        const updated = Number(summary.updated)
+        if (updated !== total) {
+          throw new Error(
+            `rank season settlement updated ${updated}/${total} users`,
+          )
         }
         await manager.update(
           SeasonSettlementEntity,
           { period: monthStr },
-          { userCount: ranked.length },
+          { userCount: total },
         )
         this.logger.log(
-          `Settled rank season ${monthStr}: users=${ranked.length}, top=${ranked[0]?.rankScore ?? 0}`,
+          `Settled rank season ${monthStr}: users=${total}, top=${summary.top}`,
         )
       })
     } catch (error) {
