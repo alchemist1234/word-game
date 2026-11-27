@@ -99,7 +99,11 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     // 登录接口的 401 交给页面提示，其余 401 统一清理会话
     // （多标签页登出后本地已无 token，同样需要回到登录页）
-    if (response.status === 401 && !path.startsWith('/auth/login')) {
+    if (
+      response.status === 401 &&
+      !path.startsWith('/auth/login') &&
+      !path.startsWith('/auth/mfa')
+    ) {
       clearToken()
       unauthorizedHandler?.()
     }

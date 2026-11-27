@@ -187,6 +187,12 @@ async function submitMfa(): Promise<void> {
     ElMessage.success('登录成功')
     await router.replace(redirectTarget())
   } catch (error) {
+    // 票据过期后在本步重试必然失败，退回密码步骤重新获取
+    if (error instanceof ApiError && error.code === 'INVALID_MFA_TICKET') {
+      errorMessage.value = error.message
+      backToCredentials()
+      return
+    }
     mfaError.value =
       error instanceof ApiError ? error.message : '验证失败，请稍后再试'
     mfaCode.value = ''

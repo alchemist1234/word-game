@@ -35,7 +35,7 @@
           {{ formatDateTime(status?.enabledAt) }}
         </el-descriptions-item>
         <el-descriptions-item label="剩余恢复码">
-          {{ status?.recoveryCodesLeft ?? '-' }}
+          {{ status?.enabled ? status.recoveryCodesLeft : '-' }}
         </el-descriptions-item>
       </el-descriptions>
 
@@ -51,7 +51,7 @@
 
       <p class="hint">
         支持 Google Authenticator、1Password、Microsoft Authenticator 等 TOTP 应用。
-        关闭或重新生成恢复码需要输入当前密码与动态验证码。
+        开启/关闭二次验证需要输入当前密码与动态验证码；重新生成恢复码需要输入当前密码。
       </p>
     </div>
 
@@ -87,6 +87,15 @@
         </el-descriptions>
 
         <el-form label-position="top" class="enable-form" @submit.prevent="submitEnable">
+          <el-form-item label="当前密码">
+            <el-input
+              v-model="enablePassword"
+              type="password"
+              show-password
+              autocomplete="current-password"
+              placeholder="用于确认是账号本人操作"
+            />
+          </el-form-item>
           <el-form-item label="输入验证器当前 6 位动态码以完成绑定">
             <el-input
               v-model="enableCode"
@@ -99,7 +108,12 @@
       </template>
       <template #footer>
         <el-button @click="setupVisible = false">稍后再说</el-button>
-        <el-button type="primary" :loading="enabling" :disabled="enableCode.length !== 6" @click="submitEnable">
+        <el-button
+          type="primary"
+          :loading="enabling"
+          :disabled="enableCode.length !== 6 || enablePassword.length === 0"
+          @click="submitEnable"
+        >
           确认开启
         </el-button>
       </template>
@@ -189,6 +203,7 @@ const setupVisible = ref(false)
 const settingUp = ref(false)
 const enabling = ref(false)
 const enableCode = ref('')
+const enablePassword = ref('')
 const regenerateVisible = ref(false)
 const disableVisible = ref(false)
 const passwordForAction = ref('')
@@ -218,6 +233,7 @@ async function beginSetup(): Promise<void> {
   try {
     setup.value = await mfaApi.setup()
     enableCode.value = ''
+    enablePassword.value = ''
     setupVisible.value = true
   } catch (error) {
     ElMessage.error(errorText(error, '生成 MFA 密钥失败'))
@@ -232,12 +248,17 @@ async function submitEnable(): Promise<void> {
     ElMessage.warning('请输入 6 位动态验证码')
     return
   }
+  if (enablePassword.value.length === 0) {
+    ElMessage.warning('请输入当前密码')
+    return
+  }
   enabling.value = true
   try {
-    status.value = await mfaApi.enable(enableCode.value)
+    status.value = await mfaApi.enable(enablePassword.value, enableCode.value)
     auth.setMfaEnabled(status.value.enabled)
     setupVisible.value = false
     setup.value = null
+    enablePassword.value = ''
     ElMessage.success('二次验证已开启')
   } catch (error) {
     ElMessage.error(errorText(error, '开启二次验证失败'))
@@ -260,6 +281,7 @@ async function submitRegenerate(): Promise<void> {
   submittingAction.value = true
   try {
     const result = await mfaApi.regenerateRecoveryCodes(passwordForAction.value)
+    passwordForAction.value = ''
     newRecoveryCodes.value = result.recoveryCodes
     regenerateVisible.value = false
     newCodesVisible.value = true
@@ -286,6 +308,8 @@ async function submitDisable(): Promise<void> {
   submittingAction.value = true
   try {
     await mfaApi.disable(passwordForAction.value, disableCode.value)
+    passwordForAction.value = ''
+    disableCode.value = ''
     disableVisible.value = false
     ElMessage.success('二次验证已关闭')
     await load()

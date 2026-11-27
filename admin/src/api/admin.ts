@@ -55,8 +55,8 @@ export const mfaApi = {
   setup(): Promise<MfaSetup> {
     return http.post<MfaSetup>('/auth/mfa/setup')
   },
-  enable(code: string): Promise<MfaStatus> {
-    return http.post<MfaStatus>('/auth/mfa/enable', { code })
+  enable(password: string, code: string): Promise<MfaStatus> {
+    return http.post<MfaStatus>('/auth/mfa/enable', { password, code })
   },
   disable(password: string, code: string): Promise<{ ok: boolean }> {
     return http.post<{ ok: boolean }>('/auth/mfa/disable', { password, code })

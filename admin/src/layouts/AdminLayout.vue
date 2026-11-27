@@ -133,12 +133,14 @@ const roleLabel = computed(() => ROLE_LABELS[admin.value?.role ?? ''] ?? '未知
 const visibleMenus = computed(() =>
   MENUS.filter((item) => !item.permission || auth.hasPermission(item.permission)),
 )
-const mfaWarning = computed(
-  () =>
-    auth.admin !== null &&
-    !auth.admin.mfaEnabled &&
-    (auth.admin.role === 'super_admin' || auth.admin.role === 'economy_operator'),
-)
+// 与后端 MFA_REQUIRED_ROLES 保持一致；权威判断以 mfaApi.status().required 为准
+const MFA_REQUIRED_ROLES: readonly string[] = ['super_admin', 'economy_operator']
+const mfaWarning = computed(() => {
+  const admin = auth.admin
+  if (!admin || admin.mfaEnabled) return false
+  const roles = admin.roleCodes.length > 0 ? admin.roleCodes : [admin.role]
+  return roles.some((role) => MFA_REQUIRED_ROLES.includes(role))
+})
 const currentTitle = computed(() =>
   typeof route.meta.title === 'string' ? route.meta.title : '运营管理端',
 )
