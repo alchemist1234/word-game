@@ -31,6 +31,7 @@ describe('RateLimitGuard', () => {
       getAllAndOverride: jest.fn(() => ({ limit: 2, windowSec: 60 })),
     } as unknown as Reflector
     const redis = {
+      status: 'ready',
       eval: jest.fn(async () => 1),
     } as unknown as Redis
     const guard = new RateLimitGuard(reflector, redis, jwtService)
@@ -42,6 +43,7 @@ describe('RateLimitGuard', () => {
       getAllAndOverride: jest.fn(() => ({ limit: 2, windowSec: 60 })),
     } as unknown as Reflector
     const redis = {
+      status: 'ready',
       eval: jest.fn(async () => 3),
     } as unknown as Redis
     const guard = new RateLimitGuard(reflector, redis, jwtService)
@@ -54,7 +56,7 @@ describe('RateLimitGuard', () => {
     const reflector = {
       getAllAndOverride: jest.fn(() => undefined),
     } as unknown as Reflector
-    const redis = { eval: jest.fn() } as unknown as Redis
+    const redis = { status: 'ready', eval: jest.fn() } as unknown as Redis
     const guard = new RateLimitGuard(reflector, redis, jwtService)
     await expect(guard.canActivate(createContext())).resolves.toBe(true)
   })
