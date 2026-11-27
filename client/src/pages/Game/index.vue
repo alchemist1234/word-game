@@ -4,6 +4,7 @@ import { onShow, onBackPress, onUnload } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
+import { foundCellSet, sortByRarity } from '../../core/rarity'
 import { playSuccess, playIdiom, playFail, playCombo } from '../../utils/sound'
 import { fetchItems, useItem, type ItemConfig, startDailyRequest, startChallengeRequest, fetchInventory, fetchEconomy, applyWord } from '../../api'
 
@@ -284,28 +285,11 @@ function onRetrySettlement() {
 }
 
 // 已找到词的格子集合（轻微高亮）
-const foundCells = computed(() => {
-  const set = new Set<string>()
-  for (const fw of store.foundWords) {
-    for (const c of fw.cells) set.add(`${c.row},${c.col}`)
-  }
-  return set
-})
+const foundCells = computed(() => foundCellSet(store.foundWords))
 
 const grid = computed(() => store.grid)
 
-// 已找到词按稀有度从高到低排序（idiom > rare > normal > common）
-const RARITY_ORDER: Record<string, number> = {
-  idiom: 0,
-  rare: 1,
-  normal: 2,
-  common: 3,
-}
-const sortedFoundWords = computed(() =>
-  [...store.foundWords].sort(
-    (a, b) => (RARITY_ORDER[a.rarity] ?? 9) - (RARITY_ORDER[b.rarity] ?? 9),
-  ),
-)
+const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
 
 // 倒计时 mm:ss
 const timeText = computed(() => {

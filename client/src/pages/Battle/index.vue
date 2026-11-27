@@ -4,6 +4,7 @@ import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
+import { foundCellSet, sortByRarity } from '../../core/rarity'
 import { queueMatch, matchQueueStatus, cancelMatchQueue, abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
 import { playFail, playCombo } from '../../utils/sound'
@@ -114,26 +115,8 @@ function onClear() {
 }
 
 const grid = computed(() => store.grid)
-const foundCells = computed(() => {
-  const set = new Set<string>()
-  for (const fw of store.foundWords) {
-    for (const c of fw.cells) set.add(`${c.row},${c.col}`)
-  }
-  return set
-})
-
-// 已找到词按稀有度从高到低排序（与单人闯关一致）
-const RARITY_ORDER: Record<string, number> = {
-  idiom: 0,
-  rare: 1,
-  normal: 2,
-  common: 3,
-}
-const sortedFoundWords = computed(() =>
-  [...store.foundWords].sort(
-    (a, b) => (RARITY_ORDER[a.rarity] ?? 9) - (RARITY_ORDER[b.rarity] ?? 9),
-  ),
-)
+const foundCells = computed(() => foundCellSet(store.foundWords))
+const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
 
 // ===== 对局数据 =====
 const myScore = computed(() => store.score)

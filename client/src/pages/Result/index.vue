@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import { applyWord, fetchWordSupporters } from '../../api'
+import { rarityLabel } from '../../core/rarity'
 
 const store = useGameStore()
 const sharing = ref(false)
@@ -164,12 +165,10 @@ const sortedWords = computed(() =>
 )
 
 // 成语数
+
 const idiomCount = computed(
   () => store.foundWords.filter((w) => w.rarity === 'idiom').length,
 )
-
-const RARITY_MAP: Record<string, string> = { common: '常见', normal: '一般', rare: '罕见', idiom: '成语' }
-function rarityLabel(r: string): string { return RARITY_MAP[r] ?? r }
 
 // 潜在词池覆盖率（对齐迭代3详细设计 §7）
 const coveragePercent = computed(() => {

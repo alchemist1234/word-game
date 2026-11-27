@@ -2,10 +2,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { fetchPokedex, fetchPokedexTitles, type PokedexResponse } from '../../api'
-
-const RARITY_MAP: Record<string, string> = { common: '常见', normal: '一般', rare: '罕见', idiom: '成语' }
-function rarityLabel(r: string): string { return RARITY_MAP[r] ?? r }
-function groupLabel(k: string): string { return RARITY_MAP[k] ?? k }
+import { rarityLabel } from '../../core/rarity'
 
 type PokedexWord = PokedexResponse['words'][number]
 
@@ -84,7 +81,7 @@ onShow(load)
     <scroll-view v-else-if="!loading" scroll-y class="word-list">
       <template v-if="data?.groups">
         <view v-for="g in data.groups" :key="g.key" class="group">
-          <text class="group-key">{{ groupBy === 'rarity' ? groupLabel(g.key) : g.key }} ({{ g.count }})</text>
+          <text class="group-key">{{ groupBy === 'rarity' ? rarityLabel(g.key) : g.key }} ({{ g.count }})</text>
           <view class="words-grid">
             <view
               v-for="w in g.words"
