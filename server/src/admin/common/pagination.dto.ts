@@ -3,6 +3,8 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator'
 
 export const ADMIN_DEFAULT_PAGE_SIZE = 20
 export const ADMIN_MAX_PAGE_SIZE = 100
+/** 深分页上限：避免超大 offset 触发 SQL bigint 溢出/全表扫描 */
+export const ADMIN_MAX_PAGE = 100000
 
 /** 管理端分页入参（pageSize 上限 100） */
 export class AdminPageQueryDto {
@@ -10,6 +12,7 @@ export class AdminPageQueryDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(ADMIN_MAX_PAGE)
   page: number = 1
 
   @IsOptional()

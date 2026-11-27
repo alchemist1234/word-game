@@ -1,7 +1,17 @@
 import 'reflect-metadata'
 import { createInterface } from 'readline'
-import { AdminPasswordService, ADMIN_PASSWORD_RULE } from '../admin/auth/admin-password.service'
+import {
+  AdminPasswordService,
+  ADMIN_PASSWORD_MESSAGE,
+  ADMIN_PASSWORD_RULE,
+} from '../admin/auth/admin-password.service'
 import { AdminUserEntity } from '../admin/user/admin-user.entity'
+import { AdminAuditEntity } from '../admin/audit/admin-audit.entity'
+import { AdminAuditService } from '../admin/audit/admin-audit.service'
+import {
+  ADMIN_USERNAME_MESSAGE,
+  ADMIN_USERNAME_RULE,
+} from '../admin/user/dto/admin-user.dto'
 import { AppDataSource } from '../database/data-source'
 import type { AdminRole } from '../admin/common/admin-principal'
 import { isAdminRole } from '../admin/common/admin-permissions'
@@ -29,7 +39,12 @@ function parseArgs(argv: string[]): CliOptions {
     if (arg === '--username') username = argv[++i] ?? null
     else if (arg === '--role') {
       const value = argv[++i]
-      if (value && isAdminRole(value)) role = value
+      if (!value || !isAdminRole(value)) {
+        throw new Error(
+          `--role 只能是 super_admin / reviewer / analyst，当前值：${value ?? '(空)'}`,
+        )
+      }
+      role = value
     } else if (arg === '--display-name') displayName = argv[++i] ?? null
   }
   return { username, role, displayName }
@@ -37,11 +52,20 @@ function parseArgs(argv: string[]): CliOptions {
 
 function readPassword(prompt: string): Promise<string> {
   if (!process.stdin.isTTY) {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       const rl = createInterface({ input: process.stdin })
+      let settled = false
       rl.once('line', (line) => {
+        settled = true
         rl.close()
         resolve(line.trim())
+      })
+      rl.once('close', () => {
+        if (!settled) {
+          reject(
+            new Error('未读取到密码输入，请使用 ADMIN_BOOTSTRAP_PASSWORD 或交互终端'),
+          )
+        }
       })
     })
   }
@@ -101,13 +125,17 @@ async function main(): Promise<void> {
     throw new Error('缺少 --username，例如：npm run admin:create -- --username admin')
   }
   const username = options.username.trim()
-  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) {
-    throw new Error('登录名需 3-32 位，仅限字母、数字、下划线、点和横线')
+  if (!ADMIN_USERNAME_RULE.test(username)) {
+    throw new Error(ADMIN_USERNAME_MESSAGE)
+  }
+  const resolvedDisplayName = options.displayName?.trim() || username
+  if (resolvedDisplayName.length > 64) {
+    throw new Error('显示名最多 64 字')
   }
 
   const password = await resolvePassword()
   if (!ADMIN_PASSWORD_RULE.test(password)) {
-    throw new Error('密码需 10-64 位且同时包含字母和数字')
+    throw new Error(ADMIN_PASSWORD_MESSAGE)
   }
 
   await AppDataSource.initialize()
@@ -116,14 +144,36 @@ async function main(): Promise<void> {
     const existing = await repo.findOne({ where: { username } })
     if (existing) throw new Error(`管理员 ${username} 已存在`)
     const passwordService = new AdminPasswordService()
-    const admin = repo.create({
-      username,
-      passwordHash: await passwordService.hash(password),
-      role: options.role,
-      status: 'active',
-      displayName: options.displayName?.trim() || username,
+    const passwordHash = await passwordService.hash(password)
+    const saved = await AppDataSource.transaction(async (manager) => {
+      const txRepo = manager.getRepository(AdminUserEntity)
+      const created = await txRepo.save(
+        txRepo.create({
+          username,
+          passwordHash,
+          role: options.role,
+          status: 'active',
+          displayName: resolvedDisplayName,
+        }),
+      )
+      const auditService = new AdminAuditService(
+        manager.getRepository(AdminAuditEntity),
+        AppDataSource,
+      )
+      await auditService.log(manager, {
+        adminId: null,
+        actorName: 'cli',
+        action: 'admin_user.bootstrap',
+        targetType: 'admin_user',
+        targetId: String(created.id),
+        after: {
+          username: created.username,
+          displayName: created.displayName,
+          role: created.role,
+        },
+      })
+      return created
     })
-    const saved = await repo.save(admin)
     console.log(`管理员已创建：${saved.username}（${saved.role}，id=${saved.id}）`)
   } finally {
     await AppDataSource.destroy()

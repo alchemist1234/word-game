@@ -86,4 +86,10 @@ export const adminErrors = {
       'DICTIONARY_NOT_FOUND',
       `词库中不存在「${word}」`,
     ),
+  invalidPassword: () =>
+    new AdminException(
+      HttpStatus.BAD_REQUEST,
+      'INVALID_PASSWORD',
+      '原密码不正确',
+    ),
 }

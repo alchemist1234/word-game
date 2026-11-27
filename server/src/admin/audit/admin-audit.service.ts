@@ -47,8 +47,11 @@ export interface AdminAuditView {
   createdAt: Date
 }
 
-const SENSITIVE_KEY_RE = /(password|passwd|token|secret|hash|credential)/i
-const PHONE_RE = /(?<!\d)(1\d{2})\d{4}(\d{4})(?!\d)/g
+const SENSITIVE_KEY_RE =
+  /(password|passwd|pwd|pass|token|secret|hash|credential|cookie|session|auth|idcard|openid)/i
+const PHONE_RE = /(?<!\d)(1\d{2})[\s-]?\d{4}[\s-]?(\d{4})(?!\d)/g
+const EMAIL_RE = /([A-Za-z0-9._%+-])[A-Za-z0-9._%+-]*(@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/g
+const MOBILE_VALUE_RE = /^1\d{10}$/
 const MAX_STRING_LENGTH = 500
 const MAX_DEPTH = 5
 
@@ -57,9 +60,20 @@ export function redactAuditValue(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return null
   if (depth > MAX_DEPTH) return '[truncated]'
   if (typeof value === 'string') {
-    return value.replace(PHONE_RE, '$1****$2').slice(0, MAX_STRING_LENGTH)
+    return value
+      .replace(PHONE_RE, '$1****$2')
+      .replace(EMAIL_RE, '$1***$2')
+      .slice(0, MAX_STRING_LENGTH)
   }
-  if (typeof value === 'number' || typeof value === 'boolean') return value
+  if (typeof value === 'number') {
+    const text = String(value)
+    // 数值型手机号同样脱敏，避免新增埋点直接写数字
+    if (MOBILE_VALUE_RE.test(text)) {
+      return `${text.slice(0, 3)}****${text.slice(7)}`
+    }
+    return value
+  }
+  if (typeof value === 'boolean') return value
   if (Array.isArray(value)) {
     return value.slice(0, 50).map((item) => redactAuditValue(item, depth + 1))
   }
@@ -107,13 +121,13 @@ export class AdminAuditService {
       entry.adminId,
       entry.actorName.slice(0, 32),
       entry.action.slice(0, 64),
-      entry.targetType ?? null,
+      entry.targetType ? entry.targetType.slice(0, 32) : null,
       entry.targetId ? entry.targetId.slice(0, 64) : null,
       before ? JSON.stringify(before) : null,
       after ? JSON.stringify(after) : null,
       entry.note ? entry.note.slice(0, 255) : null,
-      entry.ip ?? null,
-      entry.userAgent ?? null,
+      entry.ip ? entry.ip.slice(0, 64) : null,
+      entry.userAgent ? entry.userAgent.slice(0, 255) : null,
     ]
     const sql = `INSERT INTO admin_audit_logs
         (admin_id, actor_name, action, target_type, target_id, before, after, note, ip, user_agent)

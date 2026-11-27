@@ -124,22 +124,22 @@ export class AdminDashboardService {
        u AS (
          SELECT (("createdAt" AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Shanghai')::date AS date,
                 COUNT(*)::int AS cnt
-         FROM users WHERE "createdAt" >= $3 GROUP BY 1
+         FROM users WHERE "createdAt" >= $3::timestamp GROUP BY 1
        ),
        w AS (
          SELECT ((created_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Shanghai')::date AS date,
                 COUNT(*)::int AS cnt
-         FROM word_applies WHERE created_at >= $3 GROUP BY 1
+         FROM word_applies WHERE created_at >= $3::timestamp GROUP BY 1
        ),
        m AS (
          SELECT ("endedAt" AT TIME ZONE 'Asia/Shanghai')::date AS date,
                 COUNT(*)::int AS cnt
-         FROM matches WHERE "endedAt" >= $3 GROUP BY 1
+         FROM matches WHERE "endedAt" >= $4::timestamptz GROUP BY 1
        ),
        f AS (
          SELECT ((first_found_at AT TIME ZONE 'UTC') AT TIME ZONE 'Asia/Shanghai')::date AS date,
                 COUNT(*)::int AS cnt
-         FROM user_found_words WHERE first_found_at >= $3 GROUP BY 1
+         FROM user_found_words WHERE first_found_at >= $3::timestamp GROUP BY 1
        ),
        da AS (
          SELECT date, COUNT(*)::int AS cnt
@@ -158,7 +158,8 @@ export class AdminDashboardService {
        LEFT JOIN f ON f.date = days.date
        LEFT JOIN da ON da.date = days.date
        ORDER BY days.date`,
-      [startDate, endDate, startUtc],
+      // $3 用于 timestamp（UTC 墙钟）列，$4 用于 timestamptz 列，避免依赖会话时区
+      [startDate, endDate, startUtc, startUtc],
     )
 
     return {

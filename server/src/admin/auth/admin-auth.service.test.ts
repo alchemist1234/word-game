@@ -1,4 +1,4 @@
-import type { Repository } from 'typeorm'
+import type { DataSource, Repository } from 'typeorm'
 import { AdminAuthService } from './admin-auth.service'
 import type { AdminUserEntity } from '../user/admin-user.entity'
 import type { AdminPasswordService } from './admin-password.service'
@@ -37,7 +37,9 @@ function makeService(options: {
     findOne: jest.Mock
     update: jest.Mock
     save: jest.Mock
+    createQueryBuilder: jest.Mock
   }
+  manager: { getRepository: jest.Mock }
   password: { verify: jest.Mock; hash: jest.Mock }
   token: { sign: jest.Mock }
   audit: { log: jest.Mock }
@@ -49,10 +51,24 @@ function makeService(options: {
   }
 } {
   const admin = options.admin === undefined ? makeAdmin() : options.admin
+  const save = jest.fn(async (value: AdminUserEntity) => value)
+  const queryBuilder: Record<string, jest.Mock> = {}
+  queryBuilder.addSelect = jest.fn(() => queryBuilder)
+  queryBuilder.where = jest.fn(() => queryBuilder)
+  queryBuilder.getOne = jest.fn(async () => admin)
   const repo = {
     findOne: jest.fn(async () => admin),
     update: jest.fn(async () => ({ affected: 1 })),
-    save: jest.fn(async (value: AdminUserEntity) => value),
+    save,
+    createQueryBuilder: jest.fn(() => queryBuilder),
+  }
+  const manager = {
+    getRepository: jest.fn(() => ({ save })),
+  }
+  const dataSource = {
+    transaction: jest.fn(
+      async (callback: (value: typeof manager) => Promise<unknown>) => callback(manager),
+    ),
   }
   const password = {
     verify: jest.fn(async () => options.passwordMatches ?? true),
@@ -68,12 +84,13 @@ function makeService(options: {
   }
   const service = new AdminAuthService(
     repo as unknown as Repository<AdminUserEntity>,
+    dataSource as unknown as DataSource,
     password as unknown as AdminPasswordService,
     token as unknown as AdminTokenService,
     audit as unknown as AdminAuditService,
     limiter as unknown as AdminLoginLimiter,
   )
-  return { service, admin, repo, password, token, audit, limiter }
+  return { service, admin, repo, manager, password, token, audit, limiter }
 }
 
 describe('AdminAuthService', () => {
@@ -83,7 +100,10 @@ describe('AdminAuthService', () => {
     expect(result.token).toBe('signed-token')
     expect(result.admin).toMatchObject({ username: 'admin', role: 'super_admin' })
     expect(result.admin.permissions).toContain('admin.manage')
-    expect(ctx.limiter.clear).toHaveBeenCalledWith('admin')
+    expect(ctx.limiter.clear).toHaveBeenCalledWith(
+      'admin_login_fail:user:admin',
+      'admin_lock:user:admin',
+    )
     expect(ctx.repo.update).toHaveBeenCalledWith(1, { lastLoginAt: expect.any(Date) })
     expect(ctx.audit.log).toHaveBeenCalledWith(
       null,
@@ -104,12 +124,27 @@ describe('AdminAuthService', () => {
     )
   })
 
-  it('returns ADMIN_DISABLED for a disabled account', async () => {
+  it('returns ADMIN_DISABLED only after the password matched', async () => {
     const ctx = makeService({ admin: makeAdmin({ status: 'disabled' }) })
     await expect(
       ctx.service.login('admin', 'abc123456789', META),
     ).rejects.toMatchObject({ code: 'ADMIN_DISABLED', status: 403 })
+    expect(ctx.limiter.recordFailure).not.toHaveBeenCalled()
     expect(ctx.token.sign).not.toHaveBeenCalled()
+  })
+
+  it('does not reveal disabled accounts when the password is wrong', async () => {
+    const ctx = makeService({
+      admin: makeAdmin({ status: 'disabled' }),
+      passwordMatches: false,
+    })
+    await expect(
+      ctx.service.login('admin', 'wrong-password', META),
+    ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS', status: 401 })
+    expect(ctx.limiter.recordFailure).toHaveBeenCalledWith(
+      'admin_login_fail:user:admin',
+      'admin_lock:user:admin',
+    )
   })
 
   it('records a failure and rejects a wrong password', async () => {
@@ -117,7 +152,10 @@ describe('AdminAuthService', () => {
     await expect(
       ctx.service.login('admin', 'wrong-password', META),
     ).rejects.toMatchObject({ code: 'INVALID_CREDENTIALS' })
-    expect(ctx.limiter.recordFailure).toHaveBeenCalledWith('admin')
+    expect(ctx.limiter.recordFailure).toHaveBeenCalledWith(
+      'admin_login_fail:user:admin',
+      'admin_lock:user:admin',
+    )
     expect(ctx.token.sign).not.toHaveBeenCalled()
   })
 
@@ -126,7 +164,7 @@ describe('AdminAuthService', () => {
     await expect(
       ctx.service.login('admin', 'abc123456789', META),
     ).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429 })
-    expect(ctx.repo.findOne).not.toHaveBeenCalled()
+    expect(ctx.repo.createQueryBuilder).not.toHaveBeenCalled()
   })
 
   it('rejects when the per-IP or per-user window is exhausted', async () => {
@@ -136,7 +174,7 @@ describe('AdminAuthService', () => {
     ).rejects.toMatchObject({ code: 'RATE_LIMITED' })
   })
 
-  it('changes the password and bumps token_version', async () => {
+  it('changes the password in a transaction and bumps token_version', async () => {
     const ctx = makeService({})
     const result = await ctx.service.changePassword(1, 'abc123456789', 'newpass12345', META)
     expect(result).toEqual({ ok: true, reloginRequired: true })
@@ -144,16 +182,32 @@ describe('AdminAuthService', () => {
       expect.objectContaining({ passwordHash: 'new-hash', tokenVersion: 1 }),
     )
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'auth.password.change' }),
+    )
+    expect(ctx.limiter.clear).toHaveBeenCalledWith(
+      'admin_changepwd_fail:user:1',
+      'admin_changepwd_lock:user:1',
     )
   })
 
-  it('rejects change-password when the old password is wrong', async () => {
+  it('rejects change-password when the old password is wrong and counts the failure', async () => {
     const ctx = makeService({ passwordMatches: false })
     await expect(
       ctx.service.changePassword(1, 'wrong', 'newpass12345', META),
     ).rejects.toMatchObject({ code: 'INVALID_PASSWORD', status: 400 })
     expect(ctx.repo.save).not.toHaveBeenCalled()
+    expect(ctx.limiter.recordFailure).toHaveBeenCalledWith(
+      'admin_changepwd_fail:user:1',
+      'admin_changepwd_lock:user:1',
+    )
+  })
+
+  it('rate limits change-password attempts', async () => {
+    const ctx = makeService({ windowAllowed: false })
+    await expect(
+      ctx.service.changePassword(1, 'abc123456789', 'newpass12345', META),
+    ).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429 })
+    expect(ctx.repo.createQueryBuilder).not.toHaveBeenCalled()
   })
 })

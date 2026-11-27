@@ -1,4 +1,4 @@
-import type { Repository } from 'typeorm'
+import type { DataSource, Repository } from 'typeorm'
 import { AdminSensitiveWordService } from './admin-sensitive-word.service'
 import type { SensitiveWordEntity } from '../../sensitive-word/sensitive-word.entity'
 import type { SensitiveWordService } from '../../sensitive-word/sensitive-word.service'
@@ -37,6 +37,7 @@ function makeService(row: SensitiveWordEntity | null = null): {
     save: jest.Mock
     delete: jest.Mock
   }
+  manager: { getRepository: jest.Mock }
   index: { refresh: jest.Mock }
   audit: { log: jest.Mock }
 } {
@@ -46,18 +47,25 @@ function makeService(row: SensitiveWordEntity | null = null): {
     save: jest.fn(async (value: SensitiveWordEntity) => value),
     delete: jest.fn(async () => ({ affected: 1 })),
   }
+  const manager = { getRepository: jest.fn(() => repo) }
+  const dataSource = {
+    transaction: jest.fn(
+      async (callback: (value: typeof manager) => Promise<unknown>) => callback(manager),
+    ),
+  }
   const index = { refresh: jest.fn(async () => 11) }
   const audit = { log: jest.fn(async () => undefined) }
   const service = new AdminSensitiveWordService(
     repo as unknown as Repository<SensitiveWordEntity>,
+    dataSource as unknown as DataSource,
     index as unknown as SensitiveWordService,
     audit as unknown as AdminAuditService,
   )
-  return { service, repo, index, audit }
+  return { service, repo, manager, index, audit }
 }
 
 describe('AdminSensitiveWordService', () => {
-  it('creates a trimmed word, refreshes the index and audits', async () => {
+  it('creates a trimmed word and audits in-transaction before refreshing', async () => {
     const ctx = makeService()
     const created = await ctx.service.create(
       { word: '  刷单  ', category: 'ad' },
@@ -67,9 +75,19 @@ describe('AdminSensitiveWordService', () => {
     expect(created.word).toBe('刷单')
     expect(ctx.index.refresh).toHaveBeenCalledTimes(1)
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'sensitive_word.create', targetId: '5' }),
     )
+  })
+
+  it('normalizes an empty note to NULL', async () => {
+    const ctx = makeService()
+    const created = await ctx.service.create(
+      { word: '刷单', category: 'ad', note: '   ' },
+      PRINCIPAL,
+      META,
+    )
+    expect(created.note).toBeNull()
   })
 
   it('rejects blank and duplicate words', async () => {
@@ -98,7 +116,7 @@ describe('AdminSensitiveWordService', () => {
     expect(updated.enabled).toBe(false)
     expect(ctx.index.refresh).toHaveBeenCalledTimes(1)
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'sensitive_word.disable' }),
     )
   })
@@ -107,9 +125,17 @@ describe('AdminSensitiveWordService', () => {
     const ctx = makeService(makeEntity())
     await ctx.service.update(5, { category: 'abuse' }, PRINCIPAL, META)
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'sensitive_word.update' }),
     )
+  })
+
+  it('skips writes, audit and refresh when nothing changes', async () => {
+    const ctx = makeService(makeEntity())
+    await ctx.service.update(5, { enabled: true }, PRINCIPAL, META)
+    expect(ctx.repo.save).not.toHaveBeenCalled()
+    expect(ctx.audit.log).not.toHaveBeenCalled()
+    expect(ctx.index.refresh).not.toHaveBeenCalled()
   })
 
   it('deletes and refreshes the index', async () => {
@@ -119,7 +145,7 @@ describe('AdminSensitiveWordService', () => {
     expect(ctx.repo.delete).toHaveBeenCalledWith(5)
     expect(ctx.index.refresh).toHaveBeenCalledTimes(1)
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'sensitive_word.delete' }),
     )
   })
@@ -130,5 +156,12 @@ describe('AdminSensitiveWordService', () => {
       code: 'SENSITIVE_WORD_NOT_FOUND',
       status: 404,
     })
+  })
+
+  it('propagates explicit refresh failures without writing an audit', async () => {
+    const ctx = makeService(makeEntity())
+    ctx.index.refresh.mockRejectedValueOnce(new Error('db down'))
+    await expect(ctx.service.refresh(PRINCIPAL, META)).rejects.toThrow('db down')
+    expect(ctx.audit.log).not.toHaveBeenCalled()
   })
 })

@@ -1,12 +1,16 @@
 import { Injectable } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { Not, Repository } from 'typeorm'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { DataSource, EntityManager, Repository } from 'typeorm'
 import { AdminUserEntity } from './admin-user.entity'
 import { AdminPasswordService } from '../auth/admin-password.service'
 import { AdminAuditService } from '../audit/admin-audit.service'
 import { adminErrors } from '../common/admin-exception'
 import { isAdminRole, permissionsForRole } from '../common/admin-permissions'
-import type { AdminPermission, AdminRole, AdminPrincipal } from '../common/admin-principal'
+import type {
+  AdminPermission,
+  AdminRole,
+  AdminPrincipal,
+} from '../common/admin-principal'
 import {
   escapeLike,
   normalizeQueryText,
@@ -31,6 +35,9 @@ export interface AdminUserView {
   passwordChangedAt: Date
   createdAt: Date
 }
+
+/** 事务级咨询锁：串行化角色/状态变更，避免「最后一个超级管理员」并发竞态 */
+const ADMIN_ROLE_LOCK_KEY = 78011001
 
 function isUniqueViolation(error: unknown): boolean {
   if (!(error instanceof Error)) return false
@@ -57,6 +64,7 @@ export class AdminUserService {
   constructor(
     @InjectRepository(AdminUserEntity)
     private readonly adminRepo: Repository<AdminUserEntity>,
+    @InjectDataSource() private readonly dataSource: DataSource,
     private readonly passwordService: AdminPasswordService,
     private readonly auditService: AdminAuditService,
   ) {}
@@ -94,35 +102,40 @@ export class AdminUserService {
     const existing = await this.adminRepo.findOne({ where: { username } })
     if (existing) throw adminErrors.adminUserExists()
     const passwordHash = await this.passwordService.hash(dto.password)
-    const entity = this.adminRepo.create({
-      username,
-      passwordHash,
-      role: dto.role,
-      status: 'active',
-      displayName: displayName.length > 0 ? displayName : username,
-    })
     let saved: AdminUserEntity
     try {
-      saved = await this.adminRepo.save(entity)
+      saved = await this.dataSource.transaction(async (manager) => {
+        const repo = manager.getRepository(AdminUserEntity)
+        const created = await repo.save(
+          repo.create({
+            username,
+            passwordHash,
+            role: dto.role,
+            status: 'active',
+            displayName: displayName.length > 0 ? displayName : username,
+          }),
+        )
+        await this.auditService.log(manager, {
+          adminId: principal.id,
+          actorName: principal.username,
+          action: 'admin_user.create',
+          targetType: 'admin_user',
+          targetId: String(created.id),
+          after: {
+            username: created.username,
+            displayName: created.displayName,
+            role: created.role,
+            status: created.status,
+          },
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+        })
+        return created
+      })
     } catch (error) {
       if (isUniqueViolation(error)) throw adminErrors.adminUserExists()
       throw error
     }
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'admin_user.create',
-      targetType: 'admin_user',
-      targetId: String(saved.id),
-      after: {
-        username: saved.username,
-        displayName: saved.displayName,
-        role: saved.role,
-        status: saved.status,
-      },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-    })
     return toView(saved)
   }
 
@@ -132,32 +145,55 @@ export class AdminUserService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<AdminUserView> {
-    const admin = await this.requireAdmin(id)
-    const before = { displayName: admin.displayName, role: admin.role }
-    if (dto.displayName !== undefined) admin.displayName = dto.displayName.trim()
-    if (dto.role !== undefined && dto.role !== admin.role) {
-      if (
-        admin.role === 'super_admin' &&
-        admin.status === 'active' &&
-        !(await this.hasOtherActiveSuperAdmin(admin.id))
-      ) {
-        throw adminErrors.lastSuperAdmin()
-      }
-      admin.role = dto.role
+    if (dto.displayName === undefined && dto.role === undefined) {
+      return toView(await this.requireAdmin(id))
     }
-    await this.adminRepo.save(admin)
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'admin_user.update',
-      targetType: 'admin_user',
-      targetId: String(admin.id),
-      before,
-      after: { displayName: admin.displayName, role: admin.role },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AdminUserEntity)
+      const admin = await repo.findOne({ where: { id } })
+      if (!admin) throw adminErrors.adminUserNotFound()
+      const before = { displayName: admin.displayName, role: admin.role }
+      let changed = false
+
+      if (dto.displayName !== undefined) {
+        const displayName = dto.displayName.trim()
+        if (displayName.length === 0) {
+          throw adminErrors.invalidInput('显示名不能为空')
+        }
+        if (displayName !== admin.displayName) {
+          admin.displayName = displayName
+          changed = true
+        }
+      }
+      if (dto.role !== undefined && dto.role !== admin.role) {
+        if (Number(admin.id) === principal.id) {
+          throw adminErrors.invalidInput('不能修改自己的角色')
+        }
+        if (admin.role === 'super_admin' && admin.status === 'active') {
+          await this.lockRoleChanges(manager)
+          if (!(await this.hasOtherActiveSuperAdmin(manager, Number(admin.id)))) {
+            throw adminErrors.lastSuperAdmin()
+          }
+        }
+        admin.role = dto.role
+        changed = true
+      }
+      if (!changed) return toView(admin)
+
+      await repo.save(admin)
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'admin_user.update',
+        targetType: 'admin_user',
+        targetId: String(admin.id),
+        before,
+        after: { displayName: admin.displayName, role: admin.role },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      return toView(admin)
     })
-    return toView(admin)
   }
 
   async disable(
@@ -165,26 +201,36 @@ export class AdminUserService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<AdminUserView> {
-    const admin = await this.requireAdmin(id)
-    if (admin.status === 'disabled') return toView(admin)
-    if (admin.role === 'super_admin' && !(await this.hasOtherActiveSuperAdmin(admin.id))) {
-      throw adminErrors.lastSuperAdmin()
-    }
-    admin.status = 'disabled'
-    admin.tokenVersion += 1
-    await this.adminRepo.save(admin)
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'admin_user.disable',
-      targetType: 'admin_user',
-      targetId: String(admin.id),
-      before: { status: 'active' },
-      after: { status: 'disabled' },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AdminUserEntity)
+      const admin = await repo.findOne({ where: { id } })
+      if (!admin) throw adminErrors.adminUserNotFound()
+      if (admin.status === 'disabled') return toView(admin)
+      if (Number(admin.id) === principal.id) {
+        throw adminErrors.invalidInput('不能禁用当前登录的管理员')
+      }
+      if (admin.role === 'super_admin') {
+        await this.lockRoleChanges(manager)
+        if (!(await this.hasOtherActiveSuperAdmin(manager, Number(admin.id)))) {
+          throw adminErrors.lastSuperAdmin()
+        }
+      }
+      admin.status = 'disabled'
+      admin.tokenVersion += 1
+      await repo.save(admin)
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'admin_user.disable',
+        targetType: 'admin_user',
+        targetId: String(admin.id),
+        before: { status: 'active' },
+        after: { status: 'disabled' },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      return toView(admin)
     })
-    return toView(admin)
   }
 
   async enable(
@@ -192,22 +238,26 @@ export class AdminUserService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<AdminUserView> {
-    const admin = await this.requireAdmin(id)
-    if (admin.status === 'active') return toView(admin)
-    admin.status = 'active'
-    await this.adminRepo.save(admin)
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'admin_user.enable',
-      targetType: 'admin_user',
-      targetId: String(admin.id),
-      before: { status: 'disabled' },
-      after: { status: 'active' },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AdminUserEntity)
+      const admin = await repo.findOne({ where: { id } })
+      if (!admin) throw adminErrors.adminUserNotFound()
+      if (admin.status === 'active') return toView(admin)
+      admin.status = 'active'
+      await repo.save(admin)
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'admin_user.enable',
+        targetType: 'admin_user',
+        targetId: String(admin.id),
+        before: { status: 'disabled' },
+        after: { status: 'active' },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      return toView(admin)
     })
-    return toView(admin)
   }
 
   async resetPassword(
@@ -216,22 +266,26 @@ export class AdminUserService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<{ ok: true; tokenVersion: number }> {
-    const admin = await this.requireAdmin(id)
-    admin.passwordHash = await this.passwordService.hash(newPassword)
-    admin.passwordChangedAt = new Date()
-    admin.tokenVersion += 1
-    await this.adminRepo.save(admin)
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'admin_user.reset_password',
-      targetType: 'admin_user',
-      targetId: String(admin.id),
-      note: '管理员重置密码',
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+    return this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(AdminUserEntity)
+      const admin = await repo.findOne({ where: { id } })
+      if (!admin) throw adminErrors.adminUserNotFound()
+      admin.passwordHash = await this.passwordService.hash(newPassword)
+      admin.passwordChangedAt = new Date()
+      admin.tokenVersion += 1
+      await repo.save(admin)
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'admin_user.reset_password',
+        targetType: 'admin_user',
+        targetId: String(admin.id),
+        note: '管理员重置密码',
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      return { ok: true, tokenVersion: admin.tokenVersion }
     })
-    return { ok: true, tokenVersion: admin.tokenVersion }
   }
 
   private async requireAdmin(id: number): Promise<AdminUserEntity> {
@@ -240,15 +294,24 @@ export class AdminUserService {
     return admin
   }
 
-  /** 是否存在其他启用中的超级管理员（禁用状态不计入） */
-  private async hasOtherActiveSuperAdmin(excludeId: number): Promise<boolean> {
-    const count = await this.adminRepo.count({
-      where: {
-        role: 'super_admin',
-        status: 'active',
-        id: Not(excludeId),
-      },
-    })
-    return count > 0
+  private async lockRoleChanges(manager: EntityManager): Promise<void> {
+    await manager.query('SELECT pg_advisory_xact_lock($1::bigint)', [
+      ADMIN_ROLE_LOCK_KEY,
+    ])
+  }
+
+  /** 与 lockRoleChanges 配合：锁内计数，避免并发下线最后两个超级管理员 */
+  private async hasOtherActiveSuperAdmin(
+    manager: EntityManager,
+    excludeId: number,
+  ): Promise<boolean> {
+    const rows = await manager.query<Array<{ count: string | number }>>(
+      `SELECT COUNT(*)::int AS count FROM admin_users
+       WHERE role = 'super_admin' AND status = 'active' AND id <> $1`,
+      [excludeId],
+    )
+    const value = rows[0]?.count
+    const count = typeof value === 'number' ? value : Number.parseInt(value ?? '0', 10)
+    return Number.isFinite(count) && count > 0
   }
 }

@@ -71,7 +71,12 @@ function makeService(seed?: {
       }
       if (sql.includes('UPDATE word_applies')) {
         const status = String(params[1])
-        for (const row of rows) row.status = status
+        const onlyReviewable = sql.includes('status IN')
+        for (const row of rows) {
+          if (!onlyReviewable || row.status === 'pending' || row.status === 'auto_merged') {
+            row.status = status
+          }
+        }
         return []
       }
       if (sql.includes('DELETE FROM dictionary')) {
@@ -194,6 +199,20 @@ describe('AdminWordApplyService approve', () => {
     expect(ctx.audit.log).not.toHaveBeenCalled()
   })
 
+  it('re-reviews only reviewable rows when a rejected word is applied again', async () => {
+    const ctx = makeService({
+      rows: [
+        { id: 1, status: 'rejected' },
+        { id: 2, status: 'pending' },
+      ],
+    })
+    const result = await ctx.service.approve('测试词', undefined, PRINCIPAL, META)
+    expect(result).toMatchObject({ status: 'approved', idempotent: false })
+    expect(ctx.rows.find((row) => row.id === 1)?.status).toBe('rejected')
+    expect(ctx.rows.find((row) => row.id === 2)?.status).toBe('approved')
+    expect(ctx.dictionary).toHaveLength(1)
+  })
+
   it('returns 404 when the word has no applications', async () => {
     const ctx = makeService({ rows: [] })
     await expect(
@@ -279,6 +298,18 @@ describe('AdminWordApplyService reject', () => {
     await expect(
       ctx.service.reject('测试词', '原因', PRINCIPAL, META),
     ).rejects.toMatchObject({ code: 'WORD_APPLY_ALREADY_APPROVED', status: 409 })
+  })
+
+  it('rejects only the reviewable rows of a re-applied word', async () => {
+    const ctx = makeService({
+      rows: [
+        { id: 1, status: 'rejected' },
+        { id: 2, status: 'pending' },
+      ],
+    })
+    const result = await ctx.service.reject('测试词', '原因', PRINCIPAL, META)
+    expect(result.idempotent).toBe(false)
+    expect(ctx.rows.every((row) => row.status === 'rejected')).toBe(true)
   })
 
   it('is idempotent when already rejected', async () => {

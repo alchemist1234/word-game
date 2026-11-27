@@ -21,7 +21,8 @@ export class AdminUserEntity {
   @Column({ type: 'varchar', length: 32 })
   username!: string
 
-  @Column({ type: 'varchar', length: 255, name: 'password_hash' })
+  /** 密码哈希默认不参与查询，避免列表/Guard 每请求读入内存（显式 addSelect 才返回） */
+  @Column({ type: 'varchar', length: 255, name: 'password_hash', select: false })
   passwordHash!: string
 
   @Column({ type: 'varchar', length: 16 })

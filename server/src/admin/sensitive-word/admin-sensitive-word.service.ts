@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { Injectable, Logger } from '@nestjs/common'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { DataSource, Repository } from 'typeorm'
 import { SensitiveWordEntity } from '../../sensitive-word/sensitive-word.entity'
 import { SensitiveWordService } from '../../sensitive-word/sensitive-word.service'
 import { AdminAuditService } from '../audit/admin-audit.service'
@@ -48,12 +48,15 @@ function toView(entity: SensitiveWordEntity): SensitiveWordView {
   }
 }
 
-/** 敏感词管理：写库后热刷新内存索引（技术设计 §8.3） */
+/** 敏感词管理：业务写入与审计同事务，提交后再热刷新内存索引（技术设计 §8.3） */
 @Injectable()
 export class AdminSensitiveWordService {
+  private readonly logger = new Logger(AdminSensitiveWordService.name)
+
   constructor(
     @InjectRepository(SensitiveWordEntity)
     private readonly repo: Repository<SensitiveWordEntity>,
+    @InjectDataSource() private readonly dataSource: DataSource,
     private readonly sensitiveWordService: SensitiveWordService,
     private readonly auditService: AdminAuditService,
   ) {}
@@ -91,36 +94,43 @@ export class AdminSensitiveWordService {
     }
     const existing = await this.repo.findOne({ where: { word } })
     if (existing) throw adminErrors.sensitiveWordExists()
-    const entity = this.repo.create({
-      word,
-      category: dto.category,
-      enabled: true,
-      note: dto.note?.trim() ?? null,
-      createdBy: principal.id,
-    })
+
     let saved: SensitiveWordEntity
     try {
-      saved = await this.repo.save(entity)
+      saved = await this.dataSource.transaction(async (manager) => {
+        const repo = manager.getRepository(SensitiveWordEntity)
+        const created = await repo.save(
+          repo.create({
+            word,
+            category: dto.category,
+            enabled: true,
+            note: dto.note?.trim() || null,
+            createdBy: principal.id,
+          }),
+        )
+        await this.auditService.log(manager, {
+          adminId: principal.id,
+          actorName: principal.username,
+          action: 'sensitive_word.create',
+          targetType: 'sensitive_word',
+          targetId: String(created.id),
+          after: {
+            word: created.word,
+            category: created.category,
+            enabled: created.enabled,
+            note: created.note,
+          },
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+        })
+        return created
+      })
     } catch (error) {
       if (isUniqueViolation(error)) throw adminErrors.sensitiveWordExists()
       throw error
     }
-    await this.sensitiveWordService.refresh()
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'sensitive_word.create',
-      targetType: 'sensitive_word',
-      targetId: String(saved.id),
-      after: {
-        word: saved.word,
-        category: saved.category,
-        enabled: saved.enabled,
-        note: saved.note,
-      },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
-    })
+
+    await this.refreshIndexAfterCommit()
     return toView(saved)
   }
 
@@ -130,42 +140,58 @@ export class AdminSensitiveWordService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<SensitiveWordView> {
-    const entity = await this.requireWord(id)
-    const before = {
-      category: entity.category,
-      enabled: entity.enabled,
-      note: entity.note,
-    }
-    const enableToggled =
-      dto.enabled !== undefined && dto.enabled !== entity.enabled
-    if (dto.category !== undefined) entity.category = dto.category
-    if (dto.note !== undefined) entity.note = dto.note.trim() || null
-    if (dto.enabled !== undefined) entity.enabled = dto.enabled
-    await this.repo.save(entity)
-    await this.sensitiveWordService.refresh()
+    const outcome = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(SensitiveWordEntity)
+      const entity = await repo.findOne({ where: { id } })
+      if (!entity) throw adminErrors.sensitiveWordNotFound()
 
-    const onlyToggle = enableToggled && dto.category === undefined && dto.note === undefined
-    const action = onlyToggle
-      ? entity.enabled
-        ? 'sensitive_word.enable'
-        : 'sensitive_word.disable'
-      : 'sensitive_word.update'
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action,
-      targetType: 'sensitive_word',
-      targetId: String(entity.id),
-      before,
-      after: {
+      const note = dto.note === undefined ? undefined : dto.note.trim() || null
+      const hasChange =
+        (dto.category !== undefined && dto.category !== entity.category) ||
+        (note !== undefined && note !== entity.note) ||
+        (dto.enabled !== undefined && dto.enabled !== entity.enabled)
+      if (!hasChange) return { view: toView(entity), changed: false }
+
+      const before = {
         category: entity.category,
         enabled: entity.enabled,
         note: entity.note,
-      },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+      }
+      const enableToggled =
+        dto.enabled !== undefined && dto.enabled !== entity.enabled
+      if (dto.category !== undefined) entity.category = dto.category
+      if (note !== undefined) entity.note = note
+      if (dto.enabled !== undefined) entity.enabled = dto.enabled
+      await repo.save(entity)
+
+      const onlyToggle =
+        enableToggled && dto.category === undefined && note === undefined
+      let action = 'sensitive_word.update'
+      if (onlyToggle) {
+        action = entity.enabled
+          ? 'sensitive_word.enable'
+          : 'sensitive_word.disable'
+      }
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action,
+        targetType: 'sensitive_word',
+        targetId: String(entity.id),
+        before,
+        after: {
+          category: entity.category,
+          enabled: entity.enabled,
+          note: entity.note,
+        },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      return { view: toView(entity), changed: true }
     })
-    return toView(entity)
+
+    if (outcome.changed) await this.refreshIndexAfterCommit()
+    return outcome.view
   }
 
   async remove(
@@ -173,27 +199,32 @@ export class AdminSensitiveWordService {
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
   ): Promise<{ ok: true }> {
-    const entity = await this.requireWord(id)
-    await this.repo.delete(entity.id)
-    await this.sensitiveWordService.refresh()
-    await this.auditService.log(null, {
-      adminId: principal.id,
-      actorName: principal.username,
-      action: 'sensitive_word.delete',
-      targetType: 'sensitive_word',
-      targetId: String(entity.id),
-      before: {
-        word: entity.word,
-        category: entity.category,
-        enabled: entity.enabled,
-        note: entity.note,
-      },
-      ip: meta.ip,
-      userAgent: meta.userAgent,
+    await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(SensitiveWordEntity)
+      const entity = await repo.findOne({ where: { id } })
+      if (!entity) throw adminErrors.sensitiveWordNotFound()
+      await repo.delete(entity.id)
+      await this.auditService.log(manager, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'sensitive_word.delete',
+        targetType: 'sensitive_word',
+        targetId: String(entity.id),
+        before: {
+          word: entity.word,
+          category: entity.category,
+          enabled: entity.enabled,
+          note: entity.note,
+        },
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
     })
+    await this.refreshIndexAfterCommit()
     return { ok: true }
   }
 
+  /** 手动重建：失败必须上抛，避免「假成功」审计 */
   async refresh(
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
@@ -211,9 +242,17 @@ export class AdminSensitiveWordService {
     return { ok: true, words }
   }
 
-  private async requireWord(id: number): Promise<SensitiveWordEntity> {
-    const entity = await this.repo.findOne({ where: { id } })
-    if (!entity) throw adminErrors.sensitiveWordNotFound()
-    return entity
+  /**
+   * 写操作已提交，索引刷新失败不回滚 DB；
+   * 记录错误并由超级管理员手动重建（多实例刷新留 P1）。
+   */
+  private async refreshIndexAfterCommit(): Promise<void> {
+    try {
+      await this.sensitiveWordService.refresh()
+    } catch (error) {
+      this.logger.error(
+        `sensitive word refresh after write failed: ${(error as Error).message}`,
+      )
+    }
   }
 }

@@ -277,13 +277,18 @@ export class AdminWordApplyService {
       const rows = await this.lockWordRows(manager, word)
       if (rows.length === 0) throw adminErrors.wordApplyNotFound(word)
       const statuses = new Set(rows.map((row) => row.status))
-      if (statuses.size === 1 && statuses.has(APPROVED)) {
-        return { changed: false, dictionaryCreated: false }
-      }
-      if (statuses.has(REJECTED)) {
-        throw adminErrors.wordApplyAlreadyRejected()
-      }
-      if (![...statuses].every((status) => status === PENDING || status === AUTO_MERGED)) {
+      // 已驳回的词允许被重新申请（新 pending 行）：只审核可审核行，
+      // 历史 rejected 行保持原状，避免整词永久卡在待审队列
+      const reviewable = rows.filter(
+        (row) => row.status === PENDING || row.status === AUTO_MERGED,
+      )
+      if (reviewable.length === 0) {
+        if (statuses.has(APPROVED)) {
+          return { changed: false, dictionaryCreated: false }
+        }
+        if (statuses.has(REJECTED)) {
+          throw adminErrors.wordApplyAlreadyRejected()
+        }
         throw adminErrors.wordApplyStateConflict()
       }
 
@@ -307,8 +312,8 @@ export class AdminWordApplyService {
       await manager.query(
         `UPDATE word_applies
          SET status = $2, reviewed_by = $3, reviewed_at = now(), review_note = $4
-         WHERE word = $1`,
-        [word, APPROVED, principal.id, note ?? null],
+         WHERE word = $1 AND status IN ($5, $6)`,
+        [word, APPROVED, principal.id, note ?? null, PENDING, AUTO_MERGED],
       )
       await this.auditService.log(manager, {
         adminId: principal.id,
@@ -325,7 +330,9 @@ export class AdminWordApplyService {
       return { changed: true, dictionaryCreated: existing.length === 0 }
     })
 
-    const refreshWarning = outcome.changed ? await this.refreshDictionary() : false
+    const refreshWarning = outcome.dictionaryCreated
+      ? await this.refreshDictionary()
+      : false
     return {
       word,
       status: APPROVED,
@@ -347,18 +354,21 @@ export class AdminWordApplyService {
       const rows = await this.lockWordRows(manager, word)
       if (rows.length === 0) throw adminErrors.wordApplyNotFound(word)
       const statuses = new Set(rows.map((row) => row.status))
-      if (statuses.size === 1 && statuses.has(REJECTED)) {
-        return { changed: false, dictionaryDeleted: false }
-      }
-      if (statuses.has(APPROVED)) {
-        throw adminErrors.wordApplyAlreadyApproved()
-      }
-      if (![...statuses].every((status) => status === PENDING || status === AUTO_MERGED)) {
+      const reviewable = rows.filter(
+        (row) => row.status === PENDING || row.status === AUTO_MERGED,
+      )
+      if (reviewable.length === 0) {
+        if (statuses.has(APPROVED)) {
+          throw adminErrors.wordApplyAlreadyApproved()
+        }
+        if (statuses.has(REJECTED)) {
+          return { changed: false, dictionaryDeleted: false }
+        }
         throw adminErrors.wordApplyStateConflict()
       }
 
       let dictionaryDeleted = false
-      if (statuses.has(AUTO_MERGED)) {
+      if (reviewable.some((row) => row.status === AUTO_MERGED)) {
         // 只删除玩家推荐入库的词条，官方词条保留
         const deleted = await manager.query<Array<{ word: string }>>(
           `DELETE FROM dictionary
@@ -371,8 +381,8 @@ export class AdminWordApplyService {
       await manager.query(
         `UPDATE word_applies
          SET status = $2, reviewed_by = $3, reviewed_at = now(), review_note = $4
-         WHERE word = $1`,
-        [word, REJECTED, principal.id, note],
+         WHERE word = $1 AND status IN ($5, $6)`,
+        [word, REJECTED, principal.id, note, PENDING, AUTO_MERGED],
       )
       await this.auditService.log(manager, {
         adminId: principal.id,

@@ -1,4 +1,4 @@
-import type { Repository } from 'typeorm'
+import type { DataSource, EntityManager, Repository } from 'typeorm'
 import { AdminUserService } from './admin-user.service'
 import type { AdminUserEntity } from './admin-user.entity'
 import type { AdminPasswordService } from '../auth/admin-password.service'
@@ -37,7 +37,14 @@ function makeService(options: {
   otherSuperAdmins?: number
 }): {
   service: AdminUserService
-  repo: { findOne: jest.Mock; count: jest.Mock; create: jest.Mock; save: jest.Mock }
+  repo: {
+    findOne: jest.Mock
+    count: jest.Mock
+    create: jest.Mock
+    save: jest.Mock
+    createQueryBuilder: jest.Mock
+  }
+  manager: { getRepository: jest.Mock; query: jest.Mock }
   audit: { log: jest.Mock }
 } {
   const repo = {
@@ -45,6 +52,22 @@ function makeService(options: {
     count: jest.fn(async () => options.otherSuperAdmins ?? 0),
     create: jest.fn((value: Partial<AdminUserEntity>) => makeAdmin(value)),
     save: jest.fn(async (value: AdminUserEntity) => value),
+    createQueryBuilder: jest.fn(),
+  }
+  const manager = {
+    getRepository: jest.fn(() => repo),
+    query: jest.fn(async (sql: string) => {
+      if (sql.includes('COUNT(*)')) {
+        return [{ count: options.otherSuperAdmins ?? 0 }]
+      }
+      return undefined
+    }),
+  }
+  const dataSource = {
+    transaction: jest.fn(
+      async (callback: (value: EntityManager) => Promise<unknown>) =>
+        callback(manager as unknown as EntityManager),
+    ),
   }
   const password = {
     hash: jest.fn(async () => 'hashed'),
@@ -53,14 +76,15 @@ function makeService(options: {
   const audit = { log: jest.fn(async () => undefined) }
   const service = new AdminUserService(
     repo as unknown as Repository<AdminUserEntity>,
+    dataSource as unknown as DataSource,
     password as unknown as AdminPasswordService,
     audit as unknown as AdminAuditService,
   )
-  return { service, repo, audit }
+  return { service, repo, manager, audit }
 }
 
 describe('AdminUserService', () => {
-  it('creates an admin with a hashed password and audits without secrets', async () => {
+  it('creates an admin with a hashed password and audits in-transaction', async () => {
     const ctx = makeService({})
     const created = await ctx.service.create(
       {
@@ -75,6 +99,10 @@ describe('AdminUserService', () => {
     expect(created).toMatchObject({ username: 'reviewer2', role: 'reviewer' })
     expect(ctx.repo.save).toHaveBeenCalledWith(
       expect.objectContaining({ passwordHash: 'hashed', status: 'active' }),
+    )
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      ctx.manager,
+      expect.objectContaining({ action: 'admin_user.create' }),
     )
     const auditEntry = ctx.audit.log.mock.calls[0][1] as { after: Record<string, unknown> }
     expect(auditEntry.after).not.toHaveProperty('password')
@@ -100,6 +128,10 @@ describe('AdminUserService', () => {
     await expect(
       ctx.service.update(2, { role: 'analyst' }, PRINCIPAL, META),
     ).rejects.toMatchObject({ code: 'LAST_SUPER_ADMIN', status: 409 })
+    expect(ctx.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('pg_advisory_xact_lock'),
+      [expect.any(Number)],
+    )
   })
 
   it('allows demotion when another active super_admin exists', async () => {
@@ -110,6 +142,10 @@ describe('AdminUserService', () => {
     await expect(
       ctx.service.update(2, { role: 'analyst' }, PRINCIPAL, META),
     ).resolves.toMatchObject({ role: 'analyst' })
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      ctx.manager,
+      expect.objectContaining({ action: 'admin_user.update' }),
+    )
   })
 
   it('refuses to disable the last active super_admin', async () => {
@@ -122,6 +158,24 @@ describe('AdminUserService', () => {
     })
   })
 
+  it('refuses to disable or re-role the current admin', async () => {
+    const ctx = makeService({ admin: makeAdmin({ id: 1 }), otherSuperAdmins: 1 })
+    await expect(ctx.service.disable(1, PRINCIPAL, META)).rejects.toMatchObject({
+      code: 'VALIDATION_FAILED',
+    })
+    await expect(
+      ctx.service.update(1, { role: 'analyst' }, PRINCIPAL, META),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+  })
+
+  it('does not write or audit an empty PATCH', async () => {
+    const ctx = makeService({ admin: makeAdmin() })
+    const result = await ctx.service.update(2, {}, PRINCIPAL, META)
+    expect(result).toMatchObject({ id: 2, username: 'reviewer' })
+    expect(ctx.repo.save).not.toHaveBeenCalled()
+    expect(ctx.audit.log).not.toHaveBeenCalled()
+  })
+
   it('disables an admin and bumps token_version so old tokens die', async () => {
     const ctx = makeService({ admin: makeAdmin() })
     const result = await ctx.service.disable(2, PRINCIPAL, META)
@@ -130,7 +184,7 @@ describe('AdminUserService', () => {
       expect.objectContaining({ status: 'disabled', tokenVersion: 1 }),
     )
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'admin_user.disable' }),
     )
   })
@@ -140,7 +194,7 @@ describe('AdminUserService', () => {
     const result = await ctx.service.resetPassword(2, 'abc123456789', PRINCIPAL, META)
     expect(result).toEqual({ ok: true, tokenVersion: 4 })
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'admin_user.reset_password' }),
     )
   })

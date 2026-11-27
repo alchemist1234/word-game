@@ -71,6 +71,13 @@ export class AdminExceptionFilter implements ExceptionFilter {
     }
     if (exception instanceof HttpException) {
       const status = exception.getStatus()
+      if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+        return {
+          code: 'INTERNAL_ERROR',
+          message: '服务端开小差了，请稍后再试',
+          statusCode: status,
+        }
+      }
       const raw = exception.getResponse()
       const record =
         raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null

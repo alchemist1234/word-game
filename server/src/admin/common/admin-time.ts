@@ -1,4 +1,5 @@
 import { cstDateStr } from '../../common/time'
+import { adminErrors } from './admin-exception'
 
 /** CST=UTC+8 固定偏移，用于把 CST 自然日边界换算成 UTC 时间 */
 const CST_OFFSET_MS = 8 * 3600 * 1000
@@ -23,7 +24,7 @@ function parseDateOnly(value: string): { year: number; month: number; day: numbe
 /** CST 某日 00:00 对应的 UTC 时刻 */
 export function cstDayStartUtc(dateStr: string): Date {
   const parsed = parseDateOnly(dateStr)
-  if (!parsed) throw new Error(`invalid CST date: ${dateStr}`)
+  if (!parsed) throw adminErrors.invalidInput(`日期不合法：${dateStr}`)
   return new Date(
     Date.UTC(parsed.year, parsed.month - 1, parsed.day) - CST_OFFSET_MS,
   )

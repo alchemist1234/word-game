@@ -11,7 +11,8 @@ return current
 `
 
 /**
- * 管理端登录限流/锁定（技术设计 §5.4）。
+ * 管理端限流/锁定（技术设计 §5.4）。
+ * key 由调用方拼装，登录与改密使用各自的命名空间。
  * Redis 异常时 fail-open：管理端可用性优先，密码校验本身仍然生效。
  */
 export class AdminLoginLimiter {
@@ -27,9 +28,9 @@ export class AdminLoginLimiter {
     return count <= limit
   }
 
-  async isLocked(username: string): Promise<boolean> {
+  async isLocked(lockKey: string): Promise<boolean> {
     try {
-      const exists = await this.redis.exists(this.lockKey(username))
+      const exists = await this.redis.exists(lockKey)
       return exists === 1
     } catch (error) {
       this.warn(`admin lock check skipped: ${(error as Error).message}`)
@@ -37,25 +38,23 @@ export class AdminLoginLimiter {
     }
   }
 
-  /** 记录一次密码错误；达到阈值则锁定 */
-  async recordFailure(username: string): Promise<boolean> {
-    const failures = await this.incr(
-      this.failKey(username),
-      config.admin.login.lockSec,
-    )
+  /** 记录一次密码错误；达到阈值则按 lockKey 锁定 */
+  async recordFailure(failureKey: string, lockKey: string): Promise<boolean> {
+    const failures = await this.incr(failureKey, config.admin.login.lockSec)
     if (failures === null) return false
     if (failures < config.admin.login.maxFailures) return false
     try {
-      await this.redis.set(this.lockKey(username), '1', 'EX', config.admin.login.lockSec)
+      await this.redis.set(lockKey, '1', 'EX', config.admin.login.lockSec)
     } catch (error) {
       this.warn(`admin lock write skipped: ${(error as Error).message}`)
     }
     return true
   }
 
-  async clear(username: string): Promise<void> {
+  async clear(...keys: string[]): Promise<void> {
+    if (keys.length === 0) return
     try {
-      await this.redis.del(this.failKey(username), this.lockKey(username))
+      await this.redis.del(...keys)
     } catch (error) {
       this.warn(`admin failure reset skipped: ${(error as Error).message}`)
     }
@@ -63,7 +62,7 @@ export class AdminLoginLimiter {
 
   private async incr(key: string, ttlSec: number): Promise<number | null> {
     if (this.redis.status !== 'ready') {
-      this.warn('admin login limiter skipped: redis not ready')
+      this.warn('admin limiter skipped: redis not ready')
       return null
     }
     try {
@@ -72,17 +71,9 @@ export class AdminLoginLimiter {
       )
       return Number.isFinite(value) ? value : null
     } catch (error) {
-      this.warn(`admin login limiter skipped: ${(error as Error).message}`)
+      this.warn(`admin limiter skipped: ${(error as Error).message}`)
       return null
     }
-  }
-
-  private failKey(username: string): string {
-    return `admin_login_fail:user:${username}`
-  }
-
-  private lockKey(username: string): string {
-    return `admin_lock:user:${username}`
   }
 
   private warn(message: string): void {

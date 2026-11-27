@@ -18,28 +18,27 @@ export class SensitiveWordService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.refresh()
+    // 启动期 fail-open：单表异常不应导致整个 API 无法启动
+    try {
+      await this.refresh()
+    } catch (error) {
+      this.logger.error(
+        `sensitive word initial load failed: ${(error as Error).message}`,
+      )
+    }
   }
 
-  /** 重建内存索引；管理端写操作提交后调用 */
+  /** 重建内存索引；失败向上抛，由调用方决定是否降级 */
   async refresh(): Promise<number> {
-    try {
-      const rows = await this.repo.find({
-        where: { enabled: true },
-        select: { word: true },
-      })
-      this.blocked = new Set(
-        rows.map((row) => row.word.trim()).filter((word) => word.length > 0),
-      )
-      return this.blocked.size
-    } catch (error) {
-      // 敏感词仅作垃圾内容兜底，不应因单表异常导致整个 API 无法启动；
-      // 失败时保留上一次快照（首次启动为空），由运维手工 refresh 恢复。
-      this.logger.error(
-        `sensitive word refresh failed: ${(error as Error).message}`,
-      )
-      return this.blocked.size
-    }
+    const rows = await this.repo.find({
+      where: { enabled: true },
+      select: { word: true },
+    })
+    const blocked = new Set(
+      rows.map((row) => row.word.trim()).filter((word) => word.length > 0),
+    )
+    this.blocked = blocked
+    return blocked.size
   }
 
   /** 命中任意启用中的敏感词即拦截（包含匹配） */
@@ -50,9 +49,5 @@ export class SensitiveWordService implements OnModuleInit {
       if (normalized.includes(blocked)) return true
     }
     return false
-  }
-
-  size(): number {
-    return this.blocked.size
   }
 }
