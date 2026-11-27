@@ -42,12 +42,20 @@ export const ROLE_LABELS: Record<string, string> = {
   super_admin: '超级管理员',
   reviewer: '审核员',
   analyst: '分析员',
+  user_operator: '用户运营',
+  economy_operator: '经济运营',
+  content_operator: '内容运营',
+  support: '客服',
 }
 
 export const ROLE_TAGS: Record<string, TagType> = {
   super_admin: 'danger',
   reviewer: 'primary',
   analyst: 'info',
+  user_operator: 'success',
+  economy_operator: 'warning',
+  content_operator: 'success',
+  support: 'primary',
 }
 
 export const SOURCE_LABELS: Record<string, string> = {

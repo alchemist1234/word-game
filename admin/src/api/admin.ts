@@ -1,5 +1,6 @@
 import { buildQuery, http } from './client'
 import type {
+  AdminLoginResult,
   AdminPrincipal,
   AdminUserItem,
   AuditLogItem,
@@ -7,6 +8,8 @@ import type {
   DashboardTrends,
   DictionaryItem,
   LoginResponse,
+  MfaSetup,
+  MfaStatus,
   PageResult,
   RefreshResult,
   SensitiveWordItem,
@@ -16,18 +19,52 @@ import type {
 } from '@/types/api'
 
 /** 认证 */
+export interface MfaVerifyPayload {
+  mfaTicket: string
+  code: string
+}
+
 export const authApi = {
-  login(username: string, password: string): Promise<LoginResponse> {
-    return http.post<LoginResponse>('/auth/login', { username, password })
+  login(username: string, password: string): Promise<AdminLoginResult> {
+    return http.post<AdminLoginResult>('/auth/login', { username, password })
+  },
+  verifyMfa(payload: MfaVerifyPayload): Promise<LoginResponse> {
+    return http.post<LoginResponse>('/auth/mfa/verify', payload)
   },
   me(): Promise<AdminPrincipal> {
     return http.get<AdminPrincipal>('/auth/me')
   },
-  changePassword(oldPassword: string, newPassword: string): Promise<{ ok: boolean }> {
-    return http.post<{ ok: boolean }>('/auth/change-password', { oldPassword, newPassword })
+  changePassword(
+    oldPassword: string,
+    newPassword: string,
+  ): Promise<{ ok: true; reloginRequired: true }> {
+    return http.post<{ ok: true; reloginRequired: true }>('/auth/change-password', {
+      oldPassword,
+      newPassword,
+    })
   },
   logout(): Promise<{ ok: boolean }> {
     return http.post<{ ok: boolean }>('/auth/logout')
+  },
+}
+
+export const mfaApi = {
+  status(): Promise<MfaStatus> {
+    return http.get<MfaStatus>('/auth/mfa')
+  },
+  setup(): Promise<MfaSetup> {
+    return http.post<MfaSetup>('/auth/mfa/setup')
+  },
+  enable(code: string): Promise<MfaStatus> {
+    return http.post<MfaStatus>('/auth/mfa/enable', { code })
+  },
+  disable(password: string, code: string): Promise<{ ok: boolean }> {
+    return http.post<{ ok: boolean }>('/auth/mfa/disable', { password, code })
+  },
+  regenerateRecoveryCodes(password: string): Promise<{ recoveryCodes: string[] }> {
+    return http.post<{ recoveryCodes: string[] }>('/auth/mfa/recovery-codes', {
+      password,
+    })
   },
 }
 

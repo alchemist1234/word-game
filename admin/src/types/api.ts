@@ -1,14 +1,25 @@
 /** 管理端 API 类型（对应 server/src/admin 的响应结构，禁止 any） */
 
-export type AdminRole = 'super_admin' | 'reviewer' | 'analyst'
+export type AdminRole =
+  | 'super_admin'
+  | 'reviewer'
+  | 'analyst'
+  | 'user_operator'
+  | 'economy_operator'
+  | 'content_operator'
+  | 'support'
+
+export type AdminStatus = 'active' | 'disabled'
 
 export interface AdminPrincipal {
   id: number
   username: string
   displayName: string
   role: AdminRole
-  status: string
+  roleCodes: AdminRole[]
+  status: AdminStatus
   permissions: string[]
+  mfaEnabled: boolean
   lastLoginAt: string | null
   createdAt: string
 }
@@ -16,6 +27,27 @@ export interface AdminPrincipal {
 export interface LoginResponse {
   token: string
   admin: AdminPrincipal
+}
+
+export interface MfaChallenge {
+  mfaRequired: true
+  mfaTicket: string
+}
+
+export type AdminLoginResult = LoginResponse | MfaChallenge
+
+export interface MfaStatus {
+  enabled: boolean
+  enabledAt: string | null
+  recoveryCodesLeft: number
+  required: boolean
+  enforced: boolean
+}
+
+export interface MfaSetup {
+  secret: string
+  otpauthUri: string
+  recoveryCodes: string[]
 }
 
 export interface PageResult<T> {
@@ -100,7 +132,7 @@ export interface AdminUserItem {
   username: string
   displayName: string
   role: AdminRole
-  status: string
+  status: AdminStatus
   permissions: string[]
   lastLoginAt: string | null
   passwordChangedAt: string

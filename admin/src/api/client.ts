@@ -15,11 +15,17 @@ export class ApiError extends Error {
   }
 }
 
-type UnauthorizedHandler = () => void
-let unauthorizedHandler: UnauthorizedHandler | null = null
+type AuthEventHandler = () => void
+let unauthorizedHandler: AuthEventHandler | null = null
+let mfaRequiredHandler: AuthEventHandler | null = null
 
-export function setUnauthorizedHandler(handler: UnauthorizedHandler): void {
+export function setUnauthorizedHandler(handler: AuthEventHandler): void {
   unauthorizedHandler = handler
+}
+
+/** 策略要求开启 MFA 时，引导到账号安全页而不是停留在报错 */
+export function setMfaRequiredHandler(handler: AuthEventHandler): void {
+  mfaRequiredHandler = handler
 }
 
 export function getToken(): string | null {
@@ -97,7 +103,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       clearToken()
       unauthorizedHandler?.()
     }
-    throw toError(response.status, body)
+    const error = toError(response.status, body)
+    if (error.code === 'MFA_REQUIRED') mfaRequiredHandler?.()
+    throw error
   }
   return body as T
 }

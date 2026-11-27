@@ -50,6 +50,18 @@
       </el-header>
 
       <el-main class="main">
+        <el-alert
+          v-if="mfaWarning"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="mfa-banner"
+        >
+          <template #title>
+            当前角色建议开启二次验证，
+            <router-link to="/security">前往账号安全</router-link>
+          </template>
+        </el-alert>
         <router-view />
       </el-main>
     </el-container>
@@ -99,7 +111,7 @@ import { ROLE_LABELS } from '@/utils/format'
 interface MenuItem {
   label: string
   path: string
-  permission: string
+  permission?: string
 }
 
 const MENUS: MenuItem[] = [
@@ -109,6 +121,7 @@ const MENUS: MenuItem[] = [
   { label: '敏感词', path: '/sensitive-words', permission: 'sensitive_word.read' },
   { label: '审计日志', path: '/audit-logs', permission: 'audit.read' },
   { label: '管理员', path: '/admins', permission: 'admin.manage' },
+  { label: '账号安全', path: '/security' },
 ]
 
 const auth = useAuthStore()
@@ -117,7 +130,15 @@ const router = useRouter()
 
 const admin = computed(() => auth.admin)
 const roleLabel = computed(() => ROLE_LABELS[admin.value?.role ?? ''] ?? '未知角色')
-const visibleMenus = computed(() => MENUS.filter((item) => auth.hasPermission(item.permission)))
+const visibleMenus = computed(() =>
+  MENUS.filter((item) => !item.permission || auth.hasPermission(item.permission)),
+)
+const mfaWarning = computed(
+  () =>
+    auth.admin !== null &&
+    !auth.admin.mfaEnabled &&
+    (auth.admin.role === 'super_admin' || auth.admin.role === 'economy_operator'),
+)
 const currentTitle = computed(() =>
   typeof route.meta.title === 'string' ? route.meta.title : '运营管理端',
 )
@@ -295,6 +316,10 @@ async function submitPassword(): Promise<void> {
 .main {
   padding: 20px 24px 32px;
   background: var(--admin-bg);
+}
+
+.mfa-banner {
+  margin-bottom: 16px;
 }
 
 @media (max-width: 900px) {

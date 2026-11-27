@@ -9,9 +9,14 @@ import Dictionary from '@/pages/Dictionary.vue'
 import SensitiveWords from '@/pages/SensitiveWords.vue'
 import AdminUsers from '@/pages/AdminUsers.vue'
 import AuditLogs from '@/pages/AuditLogs.vue'
+import Security from '@/pages/Security.vue'
 import Forbidden from '@/pages/Forbidden.vue'
 import { useAuthStore } from '@/stores/auth'
-import { clearToken, setUnauthorizedHandler } from '@/api/client'
+import {
+  clearToken,
+  setMfaRequiredHandler,
+  setUnauthorizedHandler,
+} from '@/api/client'
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -76,6 +81,12 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '审计日志', permission: 'audit.read' },
       },
       {
+        path: 'security',
+        name: 'security',
+        component: Security,
+        meta: { title: '账号安全' },
+      },
+      {
         path: '403',
         name: 'forbidden',
         component: Forbidden,
@@ -108,6 +119,17 @@ setUnauthorizedHandler(() => {
     .finally(() => {
       handlingUnauthorized = false
     })
+})
+
+let handlingMfaRequired = false
+setMfaRequiredHandler(() => {
+  if (handlingMfaRequired) return
+  if (router.currentRoute.value.name === 'security') return
+  handlingMfaRequired = true
+  ElMessage.warning('该账号需要先开启二次验证')
+  void router.replace({ name: 'security' }).finally(() => {
+    handlingMfaRequired = false
+  })
 })
 
 router.beforeEach(async (to) => {

@@ -5,11 +5,12 @@
         <span class="login-mark">字</span>
         <div>
           <h1>字海寻词 · 运营管理端</h1>
-          <p>内容审核与词库运营（P0）</p>
+          <p>{{ step === 'mfa' ? '二次验证' : '内容审核与词库运营' }}</p>
         </div>
       </div>
 
       <el-form
+        v-if="step === 'credentials'"
         ref="formRef"
         :model="form"
         :rules="rules"
@@ -53,6 +54,43 @@
         </el-button>
       </el-form>
 
+      <el-form v-else label-position="top" @submit.prevent="submitMfa">
+        <p class="mfa-hint">
+          请输入管理员「<strong>{{ form.username }}</strong>」的 6 位动态验证码；
+          验证器丢失时可使用一次性恢复码。
+        </p>
+        <el-form-item label="动态验证码 / 恢复码">
+          <el-input
+            ref="mfaInput"
+            v-model="mfaCode"
+            maxlength="16"
+            placeholder="6 位动态码，或 XXXX-XXXX 恢复码"
+            size="large"
+            autocomplete="one-time-code"
+          />
+        </el-form-item>
+        <el-alert
+          v-if="mfaError"
+          :title="mfaError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="login-error"
+        />
+        <el-button
+          type="primary"
+          size="large"
+          class="login-submit"
+          :loading="mfaSubmitting"
+          native-type="submit"
+        >
+          验证并登录
+        </el-button>
+        <el-button link class="mfa-back" @click="backToCredentials">
+          返回重新输入密码
+        </el-button>
+      </el-form>
+
       <p class="login-tip">
         连续 5 次密码错误将锁定 15 分钟；如账号被禁用请联系超级管理员。
       </p>
@@ -61,7 +99,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref } from 'vue'
+import { nextTick, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
@@ -71,9 +109,15 @@ const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
 
+const step = ref<'credentials' | 'mfa'>('credentials')
 const formRef = ref<FormInstance>()
 const submitting = ref(false)
 const errorMessage = ref('')
+const mfaTicket = ref('')
+const mfaCode = ref('')
+const mfaSubmitting = ref(false)
+const mfaError = ref('')
+const mfaInput = ref<{ focus: () => void } | null>(null)
 
 const form = reactive({
   username: '',
@@ -90,6 +134,12 @@ function redirectTarget(): string {
   return typeof redirect === 'string' && redirect.startsWith('/') ? redirect : '/dashboard'
 }
 
+function describeLoginError(error: unknown): string {
+  if (!(error instanceof ApiError)) return '登录失败，请稍后再试'
+  if (error.status === 401) return '用户名或密码错误'
+  return error.message
+}
+
 async function submit(): Promise<void> {
   // 表单隐式提交与重复点击只允许一个请求在处理
   if (submitting.value) return
@@ -103,22 +153,53 @@ async function submit(): Promise<void> {
   submitting.value = true
   errorMessage.value = ''
   try {
-    await auth.login(form.username.trim(), form.password)
+    const challenge = await auth.login(form.username.trim(), form.password)
+    if (challenge) {
+      mfaTicket.value = challenge.mfaTicket
+      mfaCode.value = ''
+      mfaError.value = ''
+      step.value = 'mfa'
+      await nextTick()
+      mfaInput.value?.focus()
+      return
+    }
     ElMessage.success('登录成功')
     await router.replace(redirectTarget())
   } catch (error) {
-    if (error instanceof ApiError) {
-      if (error.status === 401) errorMessage.value = '用户名或密码错误'
-      else if (error.code === 'ADMIN_DISABLED') errorMessage.value = error.message
-      else if (error.status === 429) errorMessage.value = error.message
-      else errorMessage.value = error.message
-    } else {
-      errorMessage.value = '登录失败，请稍后再试'
-    }
+    errorMessage.value = describeLoginError(error)
     form.password = ''
   } finally {
     submitting.value = false
   }
+}
+
+async function submitMfa(): Promise<void> {
+  if (mfaSubmitting.value) return
+  const code = mfaCode.value.trim()
+  if (code.length < 6) {
+    mfaError.value = '请输入 6 位动态验证码或恢复码'
+    return
+  }
+  mfaSubmitting.value = true
+  mfaError.value = ''
+  try {
+    await auth.loginWithMfa(mfaTicket.value, code)
+    ElMessage.success('登录成功')
+    await router.replace(redirectTarget())
+  } catch (error) {
+    mfaError.value =
+      error instanceof ApiError ? error.message : '验证失败，请稍后再试'
+    mfaCode.value = ''
+  } finally {
+    mfaSubmitting.value = false
+  }
+}
+
+function backToCredentials(): void {
+  step.value = 'credentials'
+  form.password = ''
+  mfaCode.value = ''
+  mfaError.value = ''
 }
 </script>
 
@@ -185,5 +266,17 @@ async function submit(): Promise<void> {
   color: var(--admin-text-muted);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.mfa-hint {
+  margin: 0 0 16px;
+  color: #606266;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.mfa-back {
+  margin-top: 12px;
+  width: 100%;
 }
 </style>

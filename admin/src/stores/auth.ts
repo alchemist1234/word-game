@@ -2,7 +2,7 @@ import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi } from '@/api/admin'
 import { ApiError, clearToken, getToken, setToken } from '@/api/client'
-import type { AdminPrincipal } from '@/types/api'
+import type { AdminPrincipal, LoginResponse, MfaChallenge } from '@/types/api'
 
 /** 登录态：token 存 sessionStorage，关闭标签页即失效（技术设计 §11.3） */
 export const useAuthStore = defineStore('auth', () => {
@@ -18,11 +18,25 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.includes(permission)
   }
 
-  async function login(username: string, password: string): Promise<void> {
-    const result = await authApi.login(username, password)
+  function applySession(result: LoginResponse): void {
     setToken(result.token)
     token.value = result.token
     admin.value = result.admin
+  }
+
+  /** 密码登录；开启 MFA 时返回挑战票据，由页面进入第二步 */
+  async function login(
+    username: string,
+    password: string,
+  ): Promise<MfaChallenge | null> {
+    const result = await authApi.login(username, password)
+    if ('mfaRequired' in result) return result
+    applySession(result)
+    return null
+  }
+
+  async function loginWithMfa(mfaTicket: string, code: string): Promise<void> {
+    applySession(await authApi.verifyMfa({ mfaTicket, code }))
   }
 
   async function restore(): Promise<void> {
@@ -48,6 +62,11 @@ export const useAuthStore = defineStore('auth', () => {
     return restoreInFlight
   }
 
+  /** MFA 状态变更后同步主体，用于菜单/提示实时更新 */
+  function setMfaEnabled(enabled: boolean): void {
+    if (admin.value) admin.value.mfaEnabled = enabled
+  }
+
   function logout(): void {
     clearToken()
     token.value = null
@@ -61,7 +80,9 @@ export const useAuthStore = defineStore('auth', () => {
     isLoggedIn,
     hasPermission,
     login,
+    loginWithMfa,
     restore,
+    setMfaEnabled,
     logout,
   }
 })
