@@ -1,12 +1,17 @@
 import { Type } from 'class-transformer'
 import {
+  MAX_GRID_SIZE,
+  MAX_PATH_CELLS,
+} from '../common/validation'
+import {
   ArrayMaxSize,
+  ArrayMinSize,
   IsArray,
   IsInt,
   IsOptional,
-  IsString,
+  IsUUID,
   Matches,
-  MaxLength,
+  Max,
   Min,
   ValidateNested,
 } from 'class-validator'
@@ -14,10 +19,12 @@ import {
 export class WordApplyCellDto {
   @IsInt()
   @Min(0)
+  @Max(MAX_GRID_SIZE - 1)
   row!: number
 
   @IsInt()
   @Min(0)
+  @Max(MAX_GRID_SIZE - 1)
   col!: number
 }
 
@@ -27,13 +34,13 @@ export class ApplyWordDto {
   word!: string
 
   @IsOptional()
-  @IsString()
-  @MaxLength(64)
+  @IsUUID()
   matchSessionId?: string
 
   @IsOptional()
   @IsArray()
-  @ArrayMaxSize(36)
+  @ArrayMinSize(2)
+  @ArrayMaxSize(MAX_PATH_CELLS)
   @ValidateNested({ each: true })
   @Type(() => WordApplyCellDto)
   cells?: WordApplyCellDto[]

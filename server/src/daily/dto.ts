@@ -1,6 +1,3 @@
-import { IsString } from 'class-validator'
+import { MatchSessionIdDto } from '../common/dto/match-session-id.dto'
 
-export class SubmitDailyDto {
-  @IsString()
-  matchSessionId!: string
-}
+export class SubmitDailyDto extends MatchSessionIdDto {}

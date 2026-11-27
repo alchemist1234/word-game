@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common'
 import { LevelService } from './level.service'
 import { JwtAuthGuard } from '../auth/jwt.guard'
+import { StartLevelDto, SubmitLevelDto } from './dto'
 
 @Controller('level')
 @UseGuards(JwtAuthGuard)
@@ -21,17 +22,17 @@ export class LevelController {
 
   @Post('start')
   start(
-    @Body() body: { levelId: string },
+    @Body() dto: StartLevelDto,
     @Req() req: { user: { userId: number } },
   ) {
-    return this.levelService.startLevel(req.user.userId, body.levelId)
+    return this.levelService.startLevel(req.user.userId, dto.levelId)
   }
 
   @Post('submit')
   submit(
-    @Body() body: { matchSessionId: string },
+    @Body() dto: SubmitLevelDto,
     @Req() req: { user: { userId: number } },
   ) {
-    return this.levelService.submitLevel(req.user.userId, body.matchSessionId)
+    return this.levelService.submitLevel(req.user.userId, dto.matchSessionId)
   }
 }

@@ -7,11 +7,19 @@ import {
 } from '@nestjs/websockets'
 import { Logger, Injectable, Inject, forwardRef } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
+import { isUUID } from 'class-validator'
 import type { WebSocket } from 'ws'
 import type { IncomingMessage } from 'http'
 import { GameService } from './game.service'
 import { MatchService } from '../match/match.service'
 import type { CellPos } from '../grid-gen/types'
+import {
+  MAX_GRID_SIZE,
+  MAX_PATH_CELLS,
+  MAX_REQUEST_ID_LENGTH,
+  MAX_WORD_LENGTH,
+  MIN_WORD_LENGTH,
+} from '../common/validation'
 /** client -> userId 映射（单实例，迭代6多实例时改 Redis） */
 const clientData = new WeakMap<WebSocket, { userId: number }>()
 
@@ -101,9 +109,27 @@ export class GameGateway
       if (
         !message ||
         typeof message.sid !== 'string' ||
+        !isUUID(message.sid) ||
         typeof message.word !== 'string' ||
+        message.word.length < MIN_WORD_LENGTH ||
+        message.word.length > MAX_WORD_LENGTH ||
         !Array.isArray(message.cells) ||
-        (message.requestId !== undefined && typeof message.requestId !== 'string')
+        message.cells.length < 2 ||
+        message.cells.length > MAX_PATH_CELLS ||
+        message.cells.some(
+          (cell) =>
+            !Array.isArray(cell) ||
+            cell.length !== 2 ||
+            !Number.isInteger(cell[0]) ||
+            !Number.isInteger(cell[1]) ||
+            cell[0] < 0 ||
+            cell[0] >= MAX_GRID_SIZE ||
+            cell[1] < 0 ||
+            cell[1] >= MAX_GRID_SIZE,
+        ) ||
+        (message.requestId !== undefined &&
+          (typeof message.requestId !== 'string' ||
+            message.requestId.length > MAX_REQUEST_ID_LENGTH))
       ) {
         return { event: 'error', data: { message: 'invalid submit_word payload' } }
       }

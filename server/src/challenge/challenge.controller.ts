@@ -1,4 +1,4 @@
-import { Controller, Post, Get, Body, Param, Req, UseGuards } from '@nestjs/common'
+import { Controller, Post, Get, Body, Param, ParseUUIDPipe, Req, UseGuards } from '@nestjs/common'
 import { JwtAuthGuard } from '../auth/jwt.guard'
 import { ChallengeService } from './challenge.service'
 import { CreateChallengeDto, SubmitChallengeDto } from './dto'
@@ -19,18 +19,18 @@ export class ChallengeController {
   }
 
   @Get(':id')
-  getDetail(@Param('id') id: string, @Req() req: { user: { userId: number } }) {
+  getDetail(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: { user: { userId: number } }) {
     return this.challengeService.getDetail(id, req.user.userId)
   }
 
   @Post(':id/start')
-  start(@Param('id') id: string, @Req() req: { user: { userId: number } }) {
+  start(@Param('id', new ParseUUIDPipe()) id: string, @Req() req: { user: { userId: number } }) {
     return this.challengeService.start(id, req.user.userId)
   }
 
   @Post(':id/submit')
   submit(
-    @Param('id') id: string,
+    @Param('id', new ParseUUIDPipe()) id: string,
     @Req() req: { user: { userId: number } },
     @Body() dto: SubmitChallengeDto,
   ) {

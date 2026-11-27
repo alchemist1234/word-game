@@ -10,6 +10,7 @@ import {
 import { AuthService } from './auth.service'
 import { JwtAuthGuard } from './jwt.guard'
 import { LoginDto } from './dto/login.dto'
+import { SendSmsCodeDto } from './dto/sms-code.dto'
 
 @Controller('auth')
 export class AuthController {
@@ -28,9 +29,8 @@ export class AuthController {
   }
 
   @Post('sms-code')
-  smsCode(@Body() body: { phone?: string }) {
-    if (!body.phone) throw new BadRequestException('需要手机号')
-    return this.authService.sendSmsCode(body.phone)
+  smsCode(@Body() dto: SendSmsCodeDto) {
+    return this.authService.sendSmsCode(dto.phone)
   }
 
   @UseGuards(JwtAuthGuard)

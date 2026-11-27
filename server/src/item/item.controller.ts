@@ -1,6 +1,7 @@
 import { Controller, Get, Post, Body, Req, Query, UseGuards } from '@nestjs/common'
 import { JwtAuthGuard } from '../auth/jwt.guard'
 import { ItemService } from './item.service'
+import { BuyItemDto, UseItemDto } from './dto'
 
 @Controller()
 @UseGuards(JwtAuthGuard)
@@ -25,17 +26,17 @@ export class ItemController {
 
   @Post('item/use')
   useItem(
-    @Body() body: { matchSessionId: string; itemId: string },
+    @Body() dto: UseItemDto,
     @Req() req: { user: { userId: number } },
   ) {
-    return this.itemService.useItem(req.user.userId, body.matchSessionId, body.itemId)
+    return this.itemService.useItem(req.user.userId, dto.matchSessionId, dto.itemId)
   }
 
   @Post('shop/buy')
   buy(
-    @Body() body: { itemId: string; quantity?: number },
+    @Body() dto: BuyItemDto,
     @Req() req: { user: { userId: number } },
   ) {
-    return this.itemService.purchase(req.user.userId, body.itemId, body.quantity ?? 1)
+    return this.itemService.purchase(req.user.userId, dto.itemId, dto.quantity ?? 1)
   }
 }
