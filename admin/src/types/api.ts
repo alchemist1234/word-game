@@ -1,0 +1,154 @@
+/** 管理端 API 类型（对应 server/src/admin 的响应结构，禁止 any） */
+
+export type AdminRole = 'super_admin' | 'reviewer' | 'analyst'
+
+export interface AdminPrincipal {
+  id: number
+  username: string
+  displayName: string
+  role: AdminRole
+  status: string
+  permissions: string[]
+  lastLoginAt: string | null
+  createdAt: string
+}
+
+export interface LoginResponse {
+  token: string
+  admin: AdminPrincipal
+}
+
+export interface PageResult<T> {
+  list: T[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export type WordApplyStatus = 'pending' | 'auto_merged' | 'approved' | 'rejected'
+
+export interface WordApplyGroupItem {
+  word: string
+  status: WordApplyStatus
+  supporters: number
+  applicationCount: number
+  firstAppliedAt: string
+  lastAppliedAt: string
+  inDictionary: boolean
+}
+
+export interface CellPos {
+  row: number
+  col: number
+}
+
+export interface WordApplyApplication {
+  id: number
+  userId: number
+  nickname: string | null
+  source: string
+  matchSessionId: string | null
+  gridSeed: string | null
+  gridSnapshot: string[][] | null
+  cells: CellPos[] | null
+  createdAt: string
+}
+
+export interface DictionaryItem {
+  word: string
+  length: number
+  rarity: string
+  tags: string[]
+  meaning: string | null
+  frequency: number
+}
+
+export interface WordApplyDetail {
+  word: string
+  status: WordApplyStatus
+  supporters: number
+  applicationCount: number
+  dictionary: DictionaryItem | null
+  applications: WordApplyApplication[]
+  reviewedBy: number | null
+  reviewedAt: string | null
+  reviewNote: string | null
+}
+
+export interface WordApplyReviewResult {
+  word: string
+  status: WordApplyStatus
+  dictionaryCreated: boolean
+  dictionaryDeleted: boolean
+  refreshWarning: boolean
+  idempotent: boolean
+}
+
+export interface SensitiveWordItem {
+  id: number
+  word: string
+  category: string
+  enabled: boolean
+  note: string | null
+  createdBy: number | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminUserItem {
+  id: number
+  username: string
+  displayName: string
+  role: AdminRole
+  status: string
+  permissions: string[]
+  lastLoginAt: string | null
+  passwordChangedAt: string
+  createdAt: string
+}
+
+export interface AuditLogItem {
+  id: number
+  adminId: number | null
+  actorName: string
+  action: string
+  targetType: string | null
+  targetId: string | null
+  before: Record<string, unknown> | null
+  after: Record<string, unknown> | null
+  note: string | null
+  ip: string | null
+  userAgent: string | null
+  createdAt: string
+}
+
+export interface DashboardSummary {
+  usersTotal: number
+  usersToday: number
+  users7d: number
+  collectedWords: number
+  dictionaryTotal: number
+  wordApplyPending: number
+  wordApplyAutoMerged: number
+  matchesToday: number
+  dailyAttemptsToday: number
+}
+
+export interface DashboardTrendItem {
+  date: string
+  newUsers: number
+  wordApplies: number
+  matches: number
+  foundWords: number
+  dailyAttempts: number
+}
+
+export interface DashboardTrends {
+  days: number
+  items: DashboardTrendItem[]
+}
+
+export interface RefreshResult {
+  ok: true
+  words: number
+}

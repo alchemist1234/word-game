@@ -1,0 +1,97 @@
+const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+/** 后端统一 UTC 存储，展示按 CST（Asia/Shanghai） */
+export function formatDateTime(value: string | null | undefined): string {
+  if (!value) return '-'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '-'
+  return dateTimeFormatter.format(date).replace(/\//g, '-')
+}
+
+export function formatFrequency(value: number): string {
+  if (!Number.isFinite(value)) return '-'
+  return value.toFixed(6)
+}
+
+export type TagType = 'primary' | 'success' | 'info' | 'warning' | 'danger'
+
+export const WORD_APPLY_STATUS_LABELS: Record<string, string> = {
+  pending: '待审核',
+  auto_merged: '自动入库待复核',
+  approved: '已通过',
+  rejected: '已驳回',
+}
+
+export const WORD_APPLY_STATUS_TAGS: Record<string, TagType> = {
+  pending: 'warning',
+  auto_merged: 'info',
+  approved: 'success',
+  rejected: 'danger',
+}
+
+export const ROLE_LABELS: Record<string, string> = {
+  super_admin: '超级管理员',
+  reviewer: '审核员',
+  analyst: '分析员',
+}
+
+export const ROLE_TAGS: Record<string, TagType> = {
+  super_admin: 'danger',
+  reviewer: 'primary',
+  analyst: 'info',
+}
+
+export const SOURCE_LABELS: Record<string, string> = {
+  game: '对局证据',
+  manual: '手动申请',
+}
+
+export const RARITY_LABELS: Record<string, string> = {
+  common: '普通',
+  normal: '常见',
+  rare: '稀有',
+  idiom: '成语',
+}
+
+export const CATEGORY_LABELS: Record<string, string> = {
+  abuse: '辱骂',
+  ad: '广告',
+  violence: '暴力',
+  other: '其他',
+}
+
+export const AUDIT_ACTION_OPTIONS = [
+  'auth.login.success',
+  'auth.login.failed',
+  'auth.password.change',
+  'admin_user.create',
+  'admin_user.update',
+  'admin_user.disable',
+  'admin_user.enable',
+  'admin_user.reset_password',
+  'word_apply.approve',
+  'word_apply.reject',
+  'sensitive_word.create',
+  'sensitive_word.update',
+  'sensitive_word.enable',
+  'sensitive_word.disable',
+  'sensitive_word.delete',
+  'sensitive_word.refresh',
+  'dictionary.refresh',
+]
+
+export const AUDIT_TARGET_OPTIONS = [
+  'admin_user',
+  'word_apply',
+  'sensitive_word',
+  'dictionary',
+]

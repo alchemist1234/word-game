@@ -1,0 +1,176 @@
+import { buildQuery, http } from './client'
+import type {
+  AdminPrincipal,
+  AdminUserItem,
+  AuditLogItem,
+  DashboardSummary,
+  DashboardTrends,
+  DictionaryItem,
+  LoginResponse,
+  PageResult,
+  RefreshResult,
+  SensitiveWordItem,
+  WordApplyDetail,
+  WordApplyGroupItem,
+  WordApplyReviewResult,
+} from '@/types/api'
+
+/** 认证 */
+export const authApi = {
+  login(username: string, password: string): Promise<LoginResponse> {
+    return http.post<LoginResponse>('/auth/login', { username, password })
+  },
+  me(): Promise<AdminPrincipal> {
+    return http.get<AdminPrincipal>('/auth/me')
+  },
+  changePassword(oldPassword: string, newPassword: string): Promise<{ ok: boolean }> {
+    return http.post<{ ok: boolean }>('/auth/change-password', { oldPassword, newPassword })
+  },
+  logout(): Promise<{ ok: boolean }> {
+    return http.post<{ ok: boolean }>('/auth/logout')
+  },
+}
+
+export interface WordApplyQuery {
+  status?: string
+  q?: string
+  dateFrom?: string
+  dateTo?: string
+  page?: number
+  pageSize?: number
+}
+
+export const wordApplyApi = {
+  list(query: WordApplyQuery): Promise<PageResult<WordApplyGroupItem>> {
+    return http.get<PageResult<WordApplyGroupItem>>(`/word-applies${buildQuery(query)}`)
+  },
+  detail(word: string): Promise<WordApplyDetail> {
+    return http.get<WordApplyDetail>(`/word-applies/${encodeURIComponent(word)}`)
+  },
+  approve(word: string, note?: string): Promise<WordApplyReviewResult> {
+    return http.post<WordApplyReviewResult>(
+      `/word-applies/${encodeURIComponent(word)}/approve`,
+      note ? { note } : {},
+    )
+  },
+  reject(word: string, note: string): Promise<WordApplyReviewResult> {
+    return http.post<WordApplyReviewResult>(
+      `/word-applies/${encodeURIComponent(word)}/reject`,
+      { note },
+    )
+  },
+}
+
+export interface DictionaryQuery {
+  q?: string
+  rarity?: string
+  tag?: string
+  page?: number
+  pageSize?: number
+}
+
+export const dictionaryApi = {
+  list(query: DictionaryQuery): Promise<PageResult<DictionaryItem>> {
+    return http.get<PageResult<DictionaryItem>>(`/dictionary${buildQuery(query)}`)
+  },
+  detail(word: string): Promise<DictionaryItem> {
+    return http.get<DictionaryItem>(`/dictionary/${encodeURIComponent(word)}`)
+  },
+  refresh(): Promise<RefreshResult> {
+    return http.post<RefreshResult>('/dictionary/refresh')
+  },
+}
+
+export interface SensitiveWordQuery {
+  q?: string
+  enabled?: boolean
+  page?: number
+  pageSize?: number
+}
+
+export interface SensitiveWordPayload {
+  word?: string
+  category?: string
+  note?: string
+  enabled?: boolean
+}
+
+export const sensitiveWordApi = {
+  list(query: SensitiveWordQuery): Promise<PageResult<SensitiveWordItem>> {
+    return http.get<PageResult<SensitiveWordItem>>(`/sensitive-words${buildQuery(query)}`)
+  },
+  create(payload: Required<Pick<SensitiveWordPayload, 'word' | 'category'>> & SensitiveWordPayload): Promise<SensitiveWordItem> {
+    return http.post<SensitiveWordItem>('/sensitive-words', payload)
+  },
+  update(id: number, payload: SensitiveWordPayload): Promise<SensitiveWordItem> {
+    return http.patch<SensitiveWordItem>(`/sensitive-words/${id}`, payload)
+  },
+  remove(id: number): Promise<{ ok: boolean }> {
+    return http.delete<{ ok: boolean }>(`/sensitive-words/${id}`)
+  },
+  refresh(): Promise<RefreshResult> {
+    return http.post<RefreshResult>('/sensitive-words/refresh')
+  },
+}
+
+export interface AdminUserQuery {
+  q?: string
+  role?: string
+  status?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface CreateAdminUserPayload {
+  username: string
+  password: string
+  role: string
+  displayName: string
+}
+
+export const adminUserApi = {
+  list(query: AdminUserQuery): Promise<PageResult<AdminUserItem>> {
+    return http.get<PageResult<AdminUserItem>>(`/admins${buildQuery(query)}`)
+  },
+  create(payload: CreateAdminUserPayload): Promise<AdminUserItem> {
+    return http.post<AdminUserItem>('/admins', payload)
+  },
+  update(id: number, payload: { displayName?: string; role?: string }): Promise<AdminUserItem> {
+    return http.patch<AdminUserItem>(`/admins/${id}`, payload)
+  },
+  disable(id: number): Promise<AdminUserItem> {
+    return http.post<AdminUserItem>(`/admins/${id}/disable`)
+  },
+  enable(id: number): Promise<AdminUserItem> {
+    return http.post<AdminUserItem>(`/admins/${id}/enable`)
+  },
+  resetPassword(id: number, newPassword: string): Promise<{ ok: boolean }> {
+    return http.post<{ ok: boolean }>(`/admins/${id}/reset-password`, { newPassword })
+  },
+}
+
+export interface AuditLogQuery {
+  adminId?: number
+  action?: string
+  targetType?: string
+  targetId?: string
+  dateFrom?: string
+  dateTo?: string
+  page?: number
+  pageSize?: number
+}
+
+export const auditApi = {
+  list(query: AuditLogQuery): Promise<PageResult<AuditLogItem>> {
+    return http.get<PageResult<AuditLogItem>>(`/audit-logs${buildQuery(query)}`)
+  },
+}
+
+export const dashboardApi = {
+  summary(): Promise<DashboardSummary> {
+    return http.get<DashboardSummary>('/dashboard/summary')
+  },
+  trends(days: number): Promise<DashboardTrends> {
+    return http.get<DashboardTrends>(`/dashboard/trends${buildQuery({ days })}`)
+  },
+}
