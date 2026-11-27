@@ -150,8 +150,39 @@ export const useGameStore = defineStore('game', () => {
     opponent: { nickname: string; rankTier: number }
   }
 
+  /** 同一局的晚到广播不能重置；不同局仅在上一局已结束时允许切换。 */
+  function canApplyMatchStart(nextMatchId: string, is4p = false): boolean {
+    const currentPhase = is4p ? battle4pPhase.value : matchPhase.value
+    // 跨模式：另一模式正在进行时拒绝切换。
+    if (
+      is4p &&
+      !battle4pMode.value &&
+      matchMode.value &&
+      (matchPhase.value === 'countdown' || matchPhase.value === 'playing')
+    ) {
+      return false
+    }
+    if (
+      !is4p &&
+      battle4pMode.value &&
+      (battle4pPhase.value === 'countdown' || battle4pPhase.value === 'playing')
+    ) {
+      return false
+    }
+    // 同一局的晚到广播：本地已进入该局流程（非 idle）时不再重置。
+    if (nextMatchId && matchId.value === nextMatchId && currentPhase !== 'idle') {
+      return false
+    }
+    return (
+      !matchMode.value ||
+      currentPhase === 'finished' ||
+      currentPhase === 'idle'
+    )
+  }
+
   /** 应用对战开局数据（WS match_start 广播或轮询 matched 兜底） */
   function applyMatchStartData(d: MatchStartData) {
+    if (!canApplyMatchStart(d.matchId, false)) return
     matchMode.value = true
     matchId.value = d.matchId
     mySid.value = d.mySid
@@ -436,6 +467,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function applyMatchStart4pData(d: { matchId: string; grid: string[][]; size: number; duration: number; mySid: string; players: Battle4pPlayerView[] }) {
+    if (!canApplyMatchStart(d.matchId, true)) return
     battle4pMode.value = true
     matchMode.value = true
     matchId.value = d.matchId

@@ -47,9 +47,10 @@ onLoad(async () => {
             mySid: res.mySid,
             opponent: res.opponent ?? { nickname: '对手', rankTier: 1 },
           })
-          // 刷新/重入场景：向房间重新声明在线，清除 30s 断线宽限定时器并重补状态
-          // （与 connectWs 重连回调互补：若 WS 在 apply 后才连上由回调补齐）
-          sendWs('match_join', { matchId: store.matchId })
+          // 刷新/重入场景：即使开局数据已由 WS 应用，也要重新声明在线，
+          // 清除服务端 30s 断线宽限定时器（与 connectWs 重连回调互补）。
+          const joinMatchId = store.matchId || res.matchId
+          if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
         }
       }
     } catch {

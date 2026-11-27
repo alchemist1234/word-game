@@ -41,7 +41,8 @@ onLoad(async () => {
               mySid: res.mySid,
               players: res.players,
             })
-            sendWs('match_join', { matchId: store.matchId })
+            const joinMatchId = store.matchId || res.matchId
+            if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
           }
         }
       }
