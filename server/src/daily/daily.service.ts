@@ -5,7 +5,7 @@ import { DataSource, Repository } from 'typeorm'
 import Redis from 'ioredis'
 import { v4 as uuidv4 } from 'uuid'
 import { REDIS_TOKEN } from '../common/redis.module'
-import { GameService } from '../game/game.service'
+import { GameService, type GameEndResult } from '../game/game.service'
 import { DictionaryService } from '../dictionary/dictionary.service'
 import { generateGrid } from '../grid-gen/grid-gen'
 import { cstDateStr, cstMonthStr, cstDateToDayKey } from '../common/time'
@@ -16,6 +16,31 @@ import { LeaderboardSnapshotEntity } from '../leaderboard/leaderboard-snapshot.e
 import { UserEntity } from '../user/user.entity'
 import { RankService } from '../rank/rank.service'
 import { AchievementService } from '../achievement/achievement.service'
+
+const MAX_DAILY_ATTEMPTS = 3
+const DAILY_ATTEMPTS_EXHAUSTED = '今日挑战次数已用完'
+const DAILY_RESERVATION_TTL_SECONDS = 30 * 60
+
+const RESERVE_DAILY_ATTEMPT_SCRIPT = `
+local max = tonumber(ARGV[3])
+local current = tonumber(redis.call('GET', KEYS[1]) or ARGV[1])
+if current >= max then
+  return 0
+end
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+end
+redis.call('INCR', KEYS[1])
+return 1
+`
+
+const RELEASE_DAILY_ATTEMPT_SCRIPT = `
+local current = redis.call('GET', KEYS[1])
+if current and tonumber(current) > 0 then
+  return redis.call('DECR', KEYS[1])
+end
+return 0
+`
 
 @Injectable()
 export class DailyService implements OnModuleInit {
@@ -228,7 +253,7 @@ export class DailyService implements OnModuleInit {
       size: entity.size,
       duration: entity.duration,
       attemptsUsed,
-      attemptsLeft: Math.max(0, 3 - attemptsUsed),
+      attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - attemptsUsed),
       myBest,
     }
   }
@@ -244,8 +269,9 @@ export class DailyService implements OnModuleInit {
     const entity = await this.ensureToday()
     const today = entity.date
     const attemptsUsed = await this.attemptRepo.count({ where: { date: today, userId } })
-    // soft check, hard check at submit; allow start even if 3 but will fail at submit
-    // but if already 3, we can still allow viewing? We'll allow but submit will block.
+    if (attemptsUsed >= MAX_DAILY_ATTEMPTS) {
+      throw new BadRequestException(DAILY_ATTEMPTS_EXHAUSTED)
+    }
     const raw = {
       id: entity.gridSeed,
       grid: entity.grid,
@@ -259,15 +285,13 @@ export class DailyService implements OnModuleInit {
       dailyDate: today,
       isDailyMode: '1',
     })
-    const attemptsLeft = Math.max(0, 3 - attemptsUsed - 1) // after this start, one will be used on submit
-    // For UI, show attemptsLeft before submit? Use 3 - attemptsUsed
     return {
       matchSessionId: res.matchSessionId,
       grid: res.grid,
       size: res.size,
       duration: res.duration,
       date: today,
-      attemptsLeft: Math.max(0, 3 - attemptsUsed),
+      attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - attemptsUsed),
     }
   }
 
@@ -296,54 +320,135 @@ export class DailyService implements OnModuleInit {
         throw new BadRequestException('非今日每日挑战会话')
       }
     }
-    // 3 times limit
-    const attemptsCount = await this.attemptRepo.count({ where: { date: today, userId } })
-    if (attemptsCount >= 3) {
-      throw new BadRequestException('今日挑战次数已用完')
-    }
-    // idempotent
-    const existing = await this.attemptRepo.findOne({
+    // 幂等快路径：同一会话已提交过则直接返回，不再触发 endGame。
+    const prior = await this.attemptRepo.findOne({
       where: { date: today, userId, matchSessionId },
     })
-    if (existing) {
+    if (prior) {
       const all = await this.attemptRepo.find({ where: { date: today, userId } })
       const myBest = Math.max(...all.map((a) => a.score))
       return {
         saved: true,
-        score: existing.score,
-        attemptsLeft: Math.max(0, 3 - all.length),
+        score: prior.score,
+        attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - all.length),
         myBest,
-        maxCombo: existing.maxCombo,
-        foundCount: existing.foundCount,
+        maxCombo: prior.maxCombo,
+        foundCount: prior.foundCount,
         foundWords: [],
       }
     }
-    const result = await this.gameService.endGame(userId, matchSessionId)
-    const attempt = this.attemptRepo.create({
-      date: today,
-      userId,
-      score: result.score,
-      maxCombo: result.maxCombo,
-      foundCount: result.foundWords.length,
-      matchSessionId,
+    const attemptsBefore = await this.attemptRepo.count({
+      where: { date: today, userId },
     })
-    await this.attemptRepo.save(attempt)
-    // update leaderboards: daily and season with max logic
-    const dayKey = cstDateToDayKey(today)
-    const monthKey = cstMonthStr(new Date())
-    await this.updateLeaderboard(`lb:daily:${dayKey}`, userId, result.score)
-    await this.updateLeaderboard(`lb:season:${monthKey}`, userId, result.score)
+    if (attemptsBefore >= MAX_DAILY_ATTEMPTS) {
+      throw new BadRequestException(DAILY_ATTEMPTS_EXHAUSTED)
+    }
+    // 先占用本次提交名额，再触发结算；失败会回滚名额，避免第 4 局先产生结算副作用。
+    const reserved = await this.reserveDailyAttempt(
+      today,
+      userId,
+      attemptsBefore,
+    )
+    if (!reserved) {
+      throw new BadRequestException(DAILY_ATTEMPTS_EXHAUSTED)
+    }
+    let result: GameEndResult
+    try {
+      result = await this.gameService.endGame(userId, matchSessionId)
+    } catch (error) {
+      await this.releaseDailyAttempt(today, userId)
+      throw error
+    }
+    // 事务内 advisory lock + 计数兜底，防止占位 key 与 DB 计数漂移。
+    let savedAttempt: DailyAttemptEntity
+    let wasExisting = false
+    try {
+      const saved = await this.dataSource.transaction(async (manager) => {
+        await manager.query(
+          'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
+          [`daily:${today}:${userId}`],
+        )
+        const existing = await manager.findOne(DailyAttemptEntity, {
+          where: { date: today, userId, matchSessionId },
+        })
+        if (existing) return { attempt: existing, existing: true }
+        const attemptsCount = await manager.count(DailyAttemptEntity, {
+          where: { date: today, userId },
+        })
+        if (attemptsCount >= MAX_DAILY_ATTEMPTS) {
+          throw new BadRequestException(DAILY_ATTEMPTS_EXHAUSTED)
+        }
+        const attempt = manager.create(DailyAttemptEntity, {
+          date: today,
+          userId,
+          score: result.score,
+          maxCombo: result.maxCombo,
+          foundCount: result.foundWords.length,
+          matchSessionId,
+        })
+        return { attempt: await manager.save(attempt), existing: false }
+      })
+      savedAttempt = saved.attempt
+      wasExisting = saved.existing
+    } catch (error) {
+      await this.releaseDailyAttempt(today, userId)
+      throw error
+    }
+    if (wasExisting) {
+      await this.releaseDailyAttempt(today, userId)
+    } else {
+      // update leaderboards: daily and season with max logic
+      const dayKey = cstDateToDayKey(today)
+      const monthKey = cstMonthStr(new Date())
+      await this.updateLeaderboard(`lb:daily:${dayKey}`, userId, result.score)
+      await this.updateLeaderboard(`lb:season:${monthKey}`, userId, result.score)
+    }
     const allAfter = await this.attemptRepo.find({ where: { date: today, userId } })
     await this.achievementService.check(userId, 'daily', { count: allAfter.length })
     const myBest = Math.max(...allAfter.map((a) => a.score))
     return {
       saved: true,
-      score: result.score,
-      attemptsLeft: Math.max(0, 3 - allAfter.length),
+      score: savedAttempt.score,
+      attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - allAfter.length),
       myBest,
-      maxCombo: result.maxCombo,
-      foundCount: result.foundWords.length,
-      foundWords: result.foundWords,
+      maxCombo: savedAttempt.maxCombo,
+      foundCount: savedAttempt.foundCount,
+      foundWords: wasExisting ? [] : result.foundWords,
+    }
+  }
+
+  private async reserveDailyAttempt(
+    date: string,
+    userId: number,
+    dbCount: number,
+  ): Promise<boolean> {
+    const key = this.reservationKey(date, userId)
+    const reserved = Number(
+      await this.redis.eval(
+        RESERVE_DAILY_ATTEMPT_SCRIPT,
+        1,
+        key,
+        dbCount.toString(),
+        DAILY_RESERVATION_TTL_SECONDS.toString(),
+        MAX_DAILY_ATTEMPTS.toString(),
+      ),
+    )
+    return reserved === 1
+  }
+
+  private reservationKey(date: string, userId: number): string {
+    return `daily_attempt_reservation:${date}:${userId}`
+  }
+
+  private async releaseDailyAttempt(date: string, userId: number): Promise<void> {
+    try {
+      await this.redis.eval(
+        RELEASE_DAILY_ATTEMPT_SCRIPT,
+        1,
+        this.reservationKey(date, userId),
+      )
+    } catch (error) {
+      this.logger.warn(`daily reservation release failed: ${(error as Error).message}`)
     }
   }
 
