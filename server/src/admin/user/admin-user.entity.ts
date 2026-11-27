@@ -12,7 +12,10 @@ import {
 @Entity('admin_users')
 @Index('uq_admin_users_username', ['username'], { unique: true })
 @Index('idx_admin_users_status', ['status'])
-@Check('CHK_admin_users_role', `"role" IN ('super_admin', 'reviewer', 'analyst')`)
+@Check(
+  'CHK_admin_users_role',
+  `"role" IN ('super_admin', 'reviewer', 'analyst', 'user_operator', 'economy_operator', 'content_operator', 'support')`,
+)
 @Check('CHK_admin_users_status', `"status" IN ('active', 'disabled')`)
 export class AdminUserEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })

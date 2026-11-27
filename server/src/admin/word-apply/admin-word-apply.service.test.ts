@@ -9,7 +9,9 @@ const PRINCIPAL: AdminPrincipal = {
   username: 'reviewer1',
   displayName: '审核员',
   role: 'reviewer',
+  roleCodes: ['reviewer'],
   permissions: ['word_apply.read', 'word_apply.review'],
+  mfaEnabled: true,
 }
 
 const META = { ip: '10.0.0.1', userAgent: 'jest' }

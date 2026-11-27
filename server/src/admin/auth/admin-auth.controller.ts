@@ -9,7 +9,14 @@ import {
   UseGuards,
 } from '@nestjs/common'
 import { AdminAuthService } from './admin-auth.service'
-import { AdminLoginDto, ChangeAdminPasswordDto } from './dto/admin-auth.dto'
+import {
+  AdminLoginDto,
+  ChangeAdminPasswordDto,
+  DisableMfaDto,
+  EnableMfaDto,
+  RegenerateRecoveryCodesDto,
+  VerifyMfaLoginDto,
+} from './dto/admin-auth.dto'
 import { AdminJwtGuard } from '../common/admin-jwt.guard'
 import { AdminExceptionFilter } from '../common/admin-exception.filter'
 import { CurrentAdmin } from '../common/current-admin.decorator'
@@ -26,6 +33,17 @@ export class AdminAuthController {
   @HttpCode(200)
   login(@Body() body: AdminLoginDto, @Req() req: AdminRequestMeta) {
     return this.authService.login(body.username, body.password, requestAuditMeta(req))
+  }
+
+  /** 公开接口：MFA 第二步（票据 5 分钟有效） */
+  @Post('mfa/verify')
+  @HttpCode(200)
+  verifyMfa(@Body() body: VerifyMfaLoginDto, @Req() req: AdminRequestMeta) {
+    return this.authService.verifyMfaLogin(
+      body.mfaTicket,
+      body.code,
+      requestAuditMeta(req),
+    )
   }
 
   @Get('me')
@@ -46,6 +64,64 @@ export class AdminAuthController {
       admin.id,
       body.oldPassword,
       body.newPassword,
+      requestAuditMeta(req),
+    )
+  }
+
+  @Get('mfa')
+  @UseGuards(AdminJwtGuard)
+  mfaStatus(@CurrentAdmin() admin: AdminPrincipal) {
+    return this.authService.mfaStatus(admin)
+  }
+
+  @Post('mfa/setup')
+  @HttpCode(200)
+  @UseGuards(AdminJwtGuard)
+  beginMfaSetup(
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Req() req: AdminRequestMeta,
+  ) {
+    return this.authService.beginMfaSetup(admin, requestAuditMeta(req))
+  }
+
+  @Post('mfa/enable')
+  @HttpCode(200)
+  @UseGuards(AdminJwtGuard)
+  enableMfa(
+    @Body() body: EnableMfaDto,
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Req() req: AdminRequestMeta,
+  ) {
+    return this.authService.enableMfa(admin, body.code, requestAuditMeta(req))
+  }
+
+  @Post('mfa/disable')
+  @HttpCode(200)
+  @UseGuards(AdminJwtGuard)
+  disableMfa(
+    @Body() body: DisableMfaDto,
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Req() req: AdminRequestMeta,
+  ) {
+    return this.authService.disableMfa(
+      admin,
+      body.password,
+      body.code,
+      requestAuditMeta(req),
+    )
+  }
+
+  @Post('mfa/recovery-codes')
+  @HttpCode(200)
+  @UseGuards(AdminJwtGuard)
+  regenerateRecoveryCodes(
+    @Body() body: RegenerateRecoveryCodesDto,
+    @CurrentAdmin() admin: AdminPrincipal,
+    @Req() req: AdminRequestMeta,
+  ) {
+    return this.authService.regenerateRecoveryCodes(
+      admin,
+      body.password,
       requestAuditMeta(req),
     )
   }

@@ -3,14 +3,21 @@ import type { Reflector } from '@nestjs/core'
 import { AdminPermissionsGuard } from './admin-permissions.guard'
 import { AdminException } from './admin-exception'
 import { permissionsForRole } from './admin-permissions'
-import type { AdminPermission } from './admin-principal'
+import type { AdminPermission, AdminRole } from './admin-principal'
+import { config } from '../../common/config'
 
-function makeContext(permissions: AdminPermission[]): ExecutionContext {
+function makeContext(
+  permissions: AdminPermission[],
+  role: AdminRole = 'reviewer',
+  mfaEnabled = true,
+): ExecutionContext {
   return {
     getHandler: () => () => undefined,
     getClass: () => class TestController {},
     switchToHttp: () => ({
-      getRequest: () => ({ admin: { permissions } }),
+      getRequest: () => ({
+        admin: { role, roleCodes: [role], permissions, mfaEnabled },
+      }),
     }),
   } as unknown as ExecutionContext
 }
@@ -23,6 +30,12 @@ function makeGuard(required: AdminPermission[] | undefined): AdminPermissionsGua
 }
 
 describe('AdminPermissionsGuard', () => {
+  const originalEnforced = config.admin.mfa.enforced
+
+  afterEach(() => {
+    config.admin.mfa.enforced = originalEnforced
+  })
+
   it('allows requests without a permission requirement', () => {
     const guard = makeGuard(undefined)
     expect(guard.canActivate(makeContext([]))).toBe(true)
@@ -30,7 +43,9 @@ describe('AdminPermissionsGuard', () => {
 
   it('grants super_admin every permission', () => {
     const guard = makeGuard(['admin.manage'])
-    expect(guard.canActivate(makeContext(permissionsForRole('super_admin')))).toBe(true)
+    expect(guard.canActivate(makeContext(permissionsForRole('super_admin'), 'super_admin'))).toBe(
+      true,
+    )
   })
 
   it('grants reviewer review but not admin.manage', () => {
@@ -43,11 +58,11 @@ describe('AdminPermissionsGuard', () => {
 
   it('limits analyst to read permissions', () => {
     const analyst = permissionsForRole('analyst')
-    expect(makeGuard(['dashboard.read']).canActivate(makeContext(analyst))).toBe(true)
-    expect(() => makeGuard(['word_apply.review']).canActivate(makeContext(analyst))).toThrow(
+    expect(makeGuard(['dashboard.read']).canActivate(makeContext(analyst, 'analyst'))).toBe(true)
+    expect(() => makeGuard(['word_apply.review']).canActivate(makeContext(analyst, 'analyst'))).toThrow(
       AdminException,
     )
-    expect(() => makeGuard(['dictionary.refresh']).canActivate(makeContext(analyst))).toThrow(
+    expect(() => makeGuard(['dictionary.refresh']).canActivate(makeContext(analyst, 'analyst'))).toThrow(
       AdminException,
     )
   })
@@ -59,5 +74,29 @@ describe('AdminPermissionsGuard', () => {
       switchToHttp: () => ({ getRequest: () => ({}) }),
     } as unknown as ExecutionContext
     expect(() => makeGuard(['audit.read']).canActivate(context)).toThrow(AdminException)
+  })
+
+  it('enforces MFA for privileged roles when policy is on', () => {
+    config.admin.mfa.enforced = true
+    const superAdmin = permissionsForRole('super_admin')
+    expect(() =>
+      makeGuard(['dashboard.read']).canActivate(
+        makeContext(superAdmin, 'super_admin', false),
+      ),
+    ).toThrow(AdminException)
+
+    expect(
+      makeGuard(['dashboard.read']).canActivate(
+        makeContext(superAdmin, 'super_admin', true),
+      ),
+    ).toBe(true)
+
+    // 非强制角色未开启 MFA 时仍可访问
+    config.admin.mfa.enforced = false
+    expect(
+      makeGuard(['dashboard.read']).canActivate(
+        makeContext(permissionsForRole('reviewer'), 'reviewer', false),
+      ),
+    ).toBe(true)
   })
 })

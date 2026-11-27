@@ -8,8 +8,10 @@ import { JwtService } from '@nestjs/jwt'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import { AdminUserEntity } from '../user/admin-user.entity'
+import { AdminRoleService } from '../role/admin-role.service'
+import { AdminMfaService } from '../mfa/admin-mfa.service'
 import { adminErrors } from './admin-exception'
-import { isAdminRole, permissionsForRole } from './admin-permissions'
+import { isAdminRole } from './admin-permissions'
 import type { AdminJwtPayload, AdminPrincipal } from './admin-principal'
 
 interface RequestWithHeaders {
@@ -18,8 +20,9 @@ interface RequestWithHeaders {
 }
 
 /**
- * 管理端 JWT Guard（技术设计 §5.2）。
- * 与玩家 JwtAuthGuard 完全隔离：独立 secret、type=admin、每次校验禁用状态与 tokenVersion。
+ * 管理端 JWT Guard（技术设计 §5.2 / §14.2）。
+ * 独立 secret、type=admin、每次校验禁用状态与 tokenVersion；
+ * 权限来自 RBAC 快照，表不可用时回退 legacy 角色映射。
  */
 @Injectable()
 export class AdminJwtGuard implements CanActivate {
@@ -27,6 +30,8 @@ export class AdminJwtGuard implements CanActivate {
     private readonly jwtService: JwtService,
     @InjectRepository(AdminUserEntity)
     private readonly adminRepo: Repository<AdminUserEntity>,
+    private readonly roleService: AdminRoleService,
+    private readonly mfaService: AdminMfaService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -67,12 +72,16 @@ export class AdminJwtGuard implements CanActivate {
       throw adminErrors.unauthorized('账号角色异常')
     }
 
+    const roleCode = admin.role
+    const mfaEnabled = await this.mfaService.isEnabled(adminId)
     request.admin = {
-      id: Number(admin.id),
+      id: adminId,
       username: admin.username,
       displayName: admin.displayName,
-      role: admin.role,
-      permissions: permissionsForRole(admin.role),
+      role: roleCode,
+      roleCodes: this.roleService.roleCodesForAdmin(adminId),
+      permissions: this.roleService.permissionsForAdmin(adminId, roleCode),
+      mfaEnabled,
     }
     return true
   }

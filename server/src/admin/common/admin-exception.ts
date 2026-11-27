@@ -86,6 +86,48 @@ export const adminErrors = {
       'DICTIONARY_NOT_FOUND',
       `词库中不存在「${word}」`,
     ),
+  mfaRequired: () =>
+    new AdminException(
+      HttpStatus.FORBIDDEN,
+      'MFA_REQUIRED',
+      '该账号必须先开启二次验证才能继续操作',
+    ),
+  mfaAlreadyEnabled: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'MFA_ALREADY_ENABLED',
+      '二次验证已开启，请先关闭后再重新绑定',
+    ),
+  mfaNotSetup: () =>
+    new AdminException(
+      HttpStatus.BAD_REQUEST,
+      'MFA_NOT_SETUP',
+      '请先获取二次验证密钥',
+    ),
+  mfaNotEnabled: () =>
+    new AdminException(
+      HttpStatus.BAD_REQUEST,
+      'MFA_NOT_ENABLED',
+      '当前账号未开启二次验证',
+    ),
+  invalidMfaCode: () =>
+    new AdminException(
+      HttpStatus.UNAUTHORIZED,
+      'INVALID_MFA_CODE',
+      '验证码或恢复码不正确',
+    ),
+  invalidMfaTicket: () =>
+    new AdminException(
+      HttpStatus.UNAUTHORIZED,
+      'INVALID_MFA_TICKET',
+      '验证会话已过期，请重新登录',
+    ),
+  mfaSecretInvalid: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'MFA_CONFIG_INVALID',
+      '二次验证配置异常，请联系超级管理员重置',
+    ),
   invalidPassword: () =>
     new AdminException(
       HttpStatus.BAD_REQUEST,

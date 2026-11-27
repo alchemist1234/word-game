@@ -2,7 +2,6 @@ import { Module } from '@nestjs/common'
 import type Redis from 'ioredis'
 import { AdminAuthController } from './admin-auth.controller'
 import { AdminAuthService } from './admin-auth.service'
-import { AdminPasswordService } from './admin-password.service'
 import { AdminTokenService } from './admin-token.service'
 import { AdminLoginLimiter } from '../common/admin-login-limiter'
 import { AdminSecurityModule } from '../common/admin-security.module'
@@ -14,7 +13,6 @@ import { REDIS_TOKEN } from '../../common/redis.module'
   controllers: [AdminAuthController],
   providers: [
     AdminAuthService,
-    AdminPasswordService,
     AdminTokenService,
     {
       provide: AdminLoginLimiter,
@@ -22,6 +20,6 @@ import { REDIS_TOKEN } from '../../common/redis.module'
       inject: [REDIS_TOKEN],
     },
   ],
-  exports: [AdminAuthService, AdminPasswordService],
+  exports: [AdminAuthService, AdminTokenService],
 })
 export class AdminAuthModule {}

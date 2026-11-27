@@ -40,6 +40,9 @@ function durationSeconds(value: string | undefined, fallback: number): number {
   return Number.isInteger(seconds) && seconds > 0 ? seconds : fallback
 }
 
+const adminJwtSecret =
+  process.env.ADMIN_JWT_SECRET || (isProduction ? '' : 'wordgame-admin-dev-secret-p0')
+
 export const config = {
   app: {
     nodeEnv,
@@ -55,10 +58,18 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET || (isProduction ? '' : 'wordgame-dev-secret-iterate4'),
   admin: {
     // 管理端独立密钥：与玩家 JWT 完全隔离（运营管理端技术设计 §5.2）
-    jwtSecret:
-      process.env.ADMIN_JWT_SECRET ||
-      (isProduction ? '' : 'wordgame-admin-dev-secret-p0'),
+    jwtSecret: adminJwtSecret,
     tokenTtlSeconds: durationSeconds(process.env.ADMIN_TOKEN_TTL, 2 * 3600),
+    mfa: {
+      // 用于加密 TOTP secret；未单独配置时复用管理端 JWT 密钥
+      secret: process.env.ADMIN_MFA_SECRET || adminJwtSecret || 'wordgame-mfa-dev',
+      issuer: process.env.ADMIN_MFA_ISSUER || '字海寻词运营管理端',
+      // 生产默认强制；开发可用 ADMIN_MFA_ENFORCED=false 关闭
+      enforced:
+        process.env.ADMIN_MFA_ENFORCED === 'true' ||
+        (isProduction && process.env.ADMIN_MFA_ENFORCED !== 'false'),
+      ticketTtlSeconds: positiveInt(process.env.ADMIN_MFA_TICKET_TTL, 5 * 60),
+    },
     allowedOrigins: process.env.ADMIN_ALLOWED_ORIGINS || '',
     // 仅首次初始化使用；创建成功后可移除
     bootstrapUsername: process.env.ADMIN_BOOTSTRAP_USERNAME || '',

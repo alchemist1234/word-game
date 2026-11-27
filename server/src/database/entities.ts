@@ -21,6 +21,11 @@ import { SeasonSettlementEntity } from '../rank/season-settlement.entity'
 import { AdminUserEntity } from '../admin/user/admin-user.entity'
 import { AdminAuditEntity } from '../admin/audit/admin-audit.entity'
 import { SensitiveWordEntity } from '../sensitive-word/sensitive-word.entity'
+import { AdminRoleEntity } from '../admin/role/admin-role.entity'
+import { AdminPermissionEntity } from '../admin/role/admin-permission.entity'
+import { AdminRolePermissionEntity } from '../admin/role/admin-role-permission.entity'
+import { AdminUserRoleEntity } from '../admin/role/admin-user-role.entity'
+import { AdminMfaEntity } from '../admin/mfa/admin-mfa.entity'
 
 export const entities = [
   DictionaryEntity,
@@ -46,4 +51,9 @@ export const entities = [
   AdminUserEntity,
   AdminAuditEntity,
   SensitiveWordEntity,
+  AdminRoleEntity,
+  AdminPermissionEntity,
+  AdminRolePermissionEntity,
+  AdminUserRoleEntity,
+  AdminMfaEntity,
 ]

@@ -3,6 +3,7 @@ import { AdminUserService } from './admin-user.service'
 import type { AdminUserEntity } from './admin-user.entity'
 import type { AdminPasswordService } from '../auth/admin-password.service'
 import type { AdminAuditService } from '../audit/admin-audit.service'
+import type { AdminRoleService } from '../role/admin-role.service'
 import type { AdminPrincipal } from '../common/admin-principal'
 
 const PRINCIPAL: AdminPrincipal = {
@@ -10,7 +11,9 @@ const PRINCIPAL: AdminPrincipal = {
   username: 'root',
   displayName: '超级管理员',
   role: 'super_admin',
+  roleCodes: ['super_admin'],
   permissions: ['admin.manage'],
+  mfaEnabled: true,
 }
 
 const META = { ip: '10.0.0.1', userAgent: 'jest' }
@@ -46,6 +49,7 @@ function makeService(options: {
   }
   manager: { getRepository: jest.Mock; query: jest.Mock }
   audit: { log: jest.Mock }
+  role: { permissionsForAdmin: jest.Mock; refresh: jest.Mock }
 } {
   const repo = {
     findOne: jest.fn(async () => options.admin ?? null),
@@ -74,13 +78,18 @@ function makeService(options: {
     verify: jest.fn(async () => true),
   }
   const audit = { log: jest.fn(async () => undefined) }
+  const role = {
+    permissionsForAdmin: jest.fn(() => ['admin.manage']),
+    refresh: jest.fn(async () => undefined),
+  }
   const service = new AdminUserService(
     repo as unknown as Repository<AdminUserEntity>,
     dataSource as unknown as DataSource,
     password as unknown as AdminPasswordService,
     audit as unknown as AdminAuditService,
+    role as unknown as AdminRoleService,
   )
-  return { service, repo, manager, audit }
+  return { service, repo, manager, audit, role }
 }
 
 describe('AdminUserService', () => {
@@ -107,6 +116,11 @@ describe('AdminUserService', () => {
     const auditEntry = ctx.audit.log.mock.calls[0][1] as { after: Record<string, unknown> }
     expect(auditEntry.after).not.toHaveProperty('password')
     expect(auditEntry.after).not.toHaveProperty('passwordHash')
+    expect(ctx.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO admin_user_roles'),
+      [expect.any(Number), 'reviewer'],
+    )
+    expect(ctx.role.refresh).toHaveBeenCalled()
   })
 
   it('rejects duplicate usernames', async () => {
@@ -146,6 +160,11 @@ describe('AdminUserService', () => {
       ctx.manager,
       expect.objectContaining({ action: 'admin_user.update' }),
     )
+    expect(ctx.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO admin_user_roles'),
+      [2, 'analyst'],
+    )
+    expect(ctx.role.refresh).toHaveBeenCalled()
   })
 
   it('refuses to disable the last active super_admin', async () => {

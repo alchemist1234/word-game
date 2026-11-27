@@ -4,8 +4,9 @@ import { DataSource, EntityManager, Repository } from 'typeorm'
 import { AdminUserEntity } from './admin-user.entity'
 import { AdminPasswordService } from '../auth/admin-password.service'
 import { AdminAuditService } from '../audit/admin-audit.service'
+import { AdminRoleService } from '../role/admin-role.service'
 import { adminErrors } from '../common/admin-exception'
-import { isAdminRole, permissionsForRole } from '../common/admin-permissions'
+import { isAdminRole } from '../common/admin-permissions'
 import type {
   AdminPermission,
   AdminRole,
@@ -44,21 +45,6 @@ function isUniqueViolation(error: unknown): boolean {
   return (error as { code?: unknown }).code === '23505'
 }
 
-function toView(admin: AdminUserEntity): AdminUserView {
-  const role: AdminRole = isAdminRole(admin.role) ? admin.role : 'analyst'
-  return {
-    id: Number(admin.id),
-    username: admin.username,
-    displayName: admin.displayName,
-    role,
-    status: admin.status,
-    permissions: permissionsForRole(role),
-    lastLoginAt: admin.lastLoginAt,
-    passwordChangedAt: admin.passwordChangedAt,
-    createdAt: admin.createdAt,
-  }
-}
-
 @Injectable()
 export class AdminUserService {
   constructor(
@@ -67,6 +53,7 @@ export class AdminUserService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly passwordService: AdminPasswordService,
     private readonly auditService: AdminAuditService,
+    private readonly roleService: AdminRoleService,
   ) {}
 
   async list(query: AdminUserListQueryDto): Promise<AdminPageResult<AdminUserView>> {
@@ -89,7 +76,7 @@ export class AdminUserService {
       .skip((page - 1) * pageSize)
       .take(pageSize)
       .getManyAndCount()
-    return toPageResult(rows.map(toView), total, page, pageSize)
+    return toPageResult(rows.map((row) => this.toView(row)), total, page, pageSize)
   }
 
   async create(
@@ -115,6 +102,7 @@ export class AdminUserService {
             displayName: displayName.length > 0 ? displayName : username,
           }),
         )
+        await this.assignRole(manager, Number(created.id), dto.role)
         await this.auditService.log(manager, {
           adminId: principal.id,
           actorName: principal.username,
@@ -136,7 +124,8 @@ export class AdminUserService {
       if (isUniqueViolation(error)) throw adminErrors.adminUserExists()
       throw error
     }
-    return toView(saved)
+    await this.roleService.refresh()
+    return this.toView(saved)
   }
 
   async update(
@@ -146,9 +135,9 @@ export class AdminUserService {
     meta: AdminRequestAuditMeta,
   ): Promise<AdminUserView> {
     if (dto.displayName === undefined && dto.role === undefined) {
-      return toView(await this.requireAdmin(id))
+      return this.toView(await this.requireAdmin(id))
     }
-    return this.dataSource.transaction(async (manager) => {
+    const { admin, roleChanged } = await this.dataSource.transaction(async (manager) => {
       const repo = manager.getRepository(AdminUserEntity)
       const admin = await repo.findOne({ where: { id } })
       if (!admin) throw adminErrors.adminUserNotFound()
@@ -178,9 +167,12 @@ export class AdminUserService {
         admin.role = dto.role
         changed = true
       }
-      if (!changed) return toView(admin)
+      if (!changed) return { admin, roleChanged: false }
 
       await repo.save(admin)
+      if (dto.role !== undefined && before.role !== admin.role) {
+        await this.assignRole(manager, Number(admin.id), admin.role)
+      }
       await this.auditService.log(manager, {
         adminId: principal.id,
         actorName: principal.username,
@@ -192,8 +184,10 @@ export class AdminUserService {
         ip: meta.ip,
         userAgent: meta.userAgent,
       })
-      return toView(admin)
+      return { admin, roleChanged: before.role !== admin.role }
     })
+    if (roleChanged) await this.roleService.refresh()
+    return this.toView(admin)
   }
 
   async disable(
@@ -205,7 +199,7 @@ export class AdminUserService {
       const repo = manager.getRepository(AdminUserEntity)
       const admin = await repo.findOne({ where: { id } })
       if (!admin) throw adminErrors.adminUserNotFound()
-      if (admin.status === 'disabled') return toView(admin)
+      if (admin.status === 'disabled') return this.toView(admin)
       if (Number(admin.id) === principal.id) {
         throw adminErrors.invalidInput('不能禁用当前登录的管理员')
       }
@@ -229,7 +223,7 @@ export class AdminUserService {
         ip: meta.ip,
         userAgent: meta.userAgent,
       })
-      return toView(admin)
+      return this.toView(admin)
     })
   }
 
@@ -242,7 +236,7 @@ export class AdminUserService {
       const repo = manager.getRepository(AdminUserEntity)
       const admin = await repo.findOne({ where: { id } })
       if (!admin) throw adminErrors.adminUserNotFound()
-      if (admin.status === 'active') return toView(admin)
+      if (admin.status === 'active') return this.toView(admin)
       admin.status = 'active'
       await repo.save(admin)
       await this.auditService.log(manager, {
@@ -256,7 +250,7 @@ export class AdminUserService {
         ip: meta.ip,
         userAgent: meta.userAgent,
       })
-      return toView(admin)
+      return this.toView(admin)
     })
   }
 
@@ -286,6 +280,36 @@ export class AdminUserService {
       })
       return { ok: true, tokenVersion: admin.tokenVersion }
     })
+  }
+
+  private toView(admin: AdminUserEntity): AdminUserView {
+    const role: AdminRole = isAdminRole(admin.role) ? admin.role : 'analyst'
+    return {
+      id: Number(admin.id),
+      username: admin.username,
+      displayName: admin.displayName,
+      role,
+      status: admin.status,
+      permissions: this.roleService.permissionsForAdmin(Number(admin.id), role),
+      lastLoginAt: admin.lastLoginAt,
+      passwordChangedAt: admin.passwordChangedAt,
+      createdAt: admin.createdAt,
+    }
+  }
+
+  /** 双写：admin_users.role（兼容）+ admin_user_roles（RBAC 真源） */
+  private async assignRole(
+    manager: EntityManager,
+    adminId: number,
+    roleCode: string,
+  ): Promise<void> {
+    await manager.query('DELETE FROM admin_user_roles WHERE admin_id = $1', [adminId])
+    await manager.query(
+      `INSERT INTO admin_user_roles (admin_id, role_id)
+       SELECT $1, id FROM admin_roles WHERE code = $2
+       ON CONFLICT DO NOTHING`,
+      [adminId, roleCode],
+    )
   }
 
   private async requireAdmin(id: number): Promise<AdminUserEntity> {

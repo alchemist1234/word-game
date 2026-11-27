@@ -1,10 +1,21 @@
 import { Injectable } from '@nestjs/common'
 import { JwtService } from '@nestjs/jwt'
-import type { AdminJwtPayload, AdminRole } from '../common/admin-principal'
+import type {
+  AdminJwtPayload,
+  AdminMfaTicketPayload,
+  AdminRole,
+} from '../common/admin-principal'
+import { adminErrors } from '../common/admin-exception'
+import { config } from '../../common/config'
 
 interface TokenSubject {
   id: number
   role: AdminRole
+  tokenVersion: number
+}
+
+interface MfaTicketSubject {
+  id: number
   tokenVersion: number
 }
 
@@ -21,5 +32,30 @@ export class AdminTokenService {
       ver: subject.tokenVersion,
     }
     return this.jwtService.sign(payload)
+  }
+
+  /** MFA 一次性票据：5 分钟，仅用于完成登录第二步 */
+  signMfaTicket(subject: MfaTicketSubject): string {
+    const payload: AdminMfaTicketPayload = {
+      sub: subject.id,
+      type: 'admin-mfa',
+      ver: subject.tokenVersion,
+    }
+    return this.jwtService.sign(payload, {
+      expiresIn: config.admin.mfa.ticketTtlSeconds,
+    })
+  }
+
+  verifyMfaTicket(ticket: string): AdminMfaTicketPayload {
+    let payload: AdminMfaTicketPayload
+    try {
+      payload = this.jwtService.verify<AdminMfaTicketPayload>(ticket)
+    } catch {
+      throw adminErrors.invalidMfaTicket()
+    }
+    if (payload.type !== 'admin-mfa') throw adminErrors.invalidMfaTicket()
+    const id = Number(payload.sub)
+    if (!Number.isInteger(id) || id <= 0) throw adminErrors.invalidMfaTicket()
+    return payload
   }
 }

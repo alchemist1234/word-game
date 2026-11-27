@@ -10,7 +10,9 @@ const PRINCIPAL: AdminPrincipal = {
   username: 'admin',
   displayName: '管理员',
   role: 'super_admin',
+  roleCodes: ['super_admin'],
   permissions: ['sensitive_word.read', 'sensitive_word.write', 'sensitive_word.refresh'],
+  mfaEnabled: true,
 }
 
 const META = { ip: '10.0.0.1', userAgent: 'jest' }
