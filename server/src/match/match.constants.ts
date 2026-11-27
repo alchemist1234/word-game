@@ -1,0 +1,13 @@
+export const QUEUE_TIMEOUT_MS = 30000
+export const DISCONNECT_GRACE_MS = 30000
+export const MATCH_DURATION = 180
+export const COUNTDOWN_SEC = 3
+export const MATCH_TIERS = [1, 2, 3, 4, 5, 6, 7]
+export const SESSION_TTL = 600
+export const COMBO_WINDOW_MS = 10000
+export const MAX_COMBO = 10
+export const QUEUE_LOCK_TTL_SECONDS = 10
+export const QUEUE_ENTRY_TTL_SECONDS = 150
+export const QUEUE_STALE_MS = 120000
+export const QUEUE_CONNECT_GRACE_MS = 5000
+export const WS_OPEN = 1

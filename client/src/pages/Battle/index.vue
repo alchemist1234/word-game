@@ -32,7 +32,7 @@ onLoad(async () => {
   // 轮询状态：matched 后网格/对局数据由 WS match_start 推送
   queueTimer = setInterval(async () => {
     try {
-      const res = await matchQueueStatus(undefined, matchMode)
+      const res = await matchQueueStatus()
       if (res.status === 'timeout') {
         stopQueue()
         queueError.value = '未匹配到对手（30 秒超时），请重试'
@@ -71,7 +71,7 @@ function stopQueue() {
 async function onCancel() {
   stopQueue()
   try {
-    await cancelMatchQueue(undefined, matchMode)
+    await cancelMatchQueue()
   } catch {
     // 忽略
   }
@@ -178,7 +178,7 @@ function onBackHome() {
 
 onUnload(() => {
   if (queuing.value) {
-    void cancelMatchQueue(undefined, matchMode)
+    void cancelMatchQueue()
   }
   stopQueue()
   if (countdownTimer) clearInterval(countdownTimer)
@@ -199,7 +199,7 @@ onBackPress(() => {
       success: (res) => {
         if (res.confirm) {
           if (queuing.value) {
-            void cancelMatchQueue(undefined, matchMode)
+            void cancelMatchQueue()
           } else {
             // 主动离开：服务端立即结束对局并判对方胜利（不管当前得分）
             void abandonMatch().catch((error: unknown) => {

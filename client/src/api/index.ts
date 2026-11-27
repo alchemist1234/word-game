@@ -231,24 +231,16 @@ export async function queueMatch(opts?: { size?: number; mode?: string }): Promi
 }
 
 /** 轮询匹配状态：queued / matched / timeout（8a：size=4 查询4人队列） */
-export async function matchQueueStatus(size?: number, mode?: string): Promise<MatchQueueResponse> {
-  const query = [
-    size === 4 ? 'size=4' : '',
-    mode ? `mode=${encodeURIComponent(mode)}` : '',
-  ].filter((part) => part.length > 0).join('&')
-  const qs = query ? `?${query}` : ''
+export async function matchQueueStatus(size?: number): Promise<MatchQueueResponse> {
+  const qs = size === 4 ? '?size=4' : ''
   const res = await request(`/match/queue${qs}`)
   if (!res.ok) throw new Error('匹配状态查询失败')
   return res.json()
 }
 
 /** 取消排队 */
-export async function cancelMatchQueue(size?: number, mode?: string): Promise<{ cancelled: boolean }> {
-  const query = [
-    size === 4 ? 'size=4' : '',
-    mode ? `mode=${encodeURIComponent(mode)}` : '',
-  ].filter((part) => part.length > 0).join('&')
-  const qs = query ? `?${query}` : ''
+export async function cancelMatchQueue(size?: number): Promise<{ cancelled: boolean }> {
+  const qs = size === 4 ? '?size=4' : ''
   const res = await request(`/match/queue${qs}`, { method: 'DELETE' })
   if (!res.ok) throw new Error('取消匹配失败')
   return res.json()

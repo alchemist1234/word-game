@@ -21,10 +21,9 @@ export class MatchController {
   queueStatus(
     @Req() req: { user: { userId: number } },
     @Query('size') sizeQuery?: string,
-    @Query('mode') mode?: string,
   ) {
     const size = sizeQuery === '4' ? 4 : 2
-    return this.matchService.queueStatus(req.user.userId, { size, mode })
+    return this.matchService.queueStatus(req.user.userId, { size })
   }
 
   @Delete('queue')
