@@ -6,8 +6,8 @@ import {
   ForbiddenException,
   Logger,
 } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { DataSource, EntityManager, Repository } from 'typeorm'
 import Redis from 'ioredis'
 import { GameService } from '../game/game.service'
 import { UserProgressEntity } from '../user/user-progress.entity'
@@ -35,6 +35,7 @@ interface LevelConfig {
 }
 
 const LEVELS = levelsConfig as LevelConfig[]
+const FIRST_CLEAR_COINS_PER_STAR = 20
 const CHAPTER_TITLES: Record<number, string> = {
   1: '初识字海',
   2: '春夏秋冬',
@@ -52,6 +53,8 @@ export class LevelService {
     private readonly gameService: GameService,
     @InjectRepository(UserProgressEntity)
     private readonly progressRepo: Repository<UserProgressEntity>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     @Inject(REDIS_TOKEN) private readonly redis: Redis,
     private readonly economyService: EconomyService,
     private readonly achievementService: AchievementService,
@@ -266,13 +269,24 @@ export class LevelService {
     const stars = this.calcStars(actualValue, goal, maxAchievable)
 
     if (stars >= 1) {
-      const previous = await this.progressRepo.findOne({
-        where: { userId, levelId: cfg.id },
+      await this.dataSource.transaction(async (manager) => {
+        // 同一用户同一关卡的首次通关奖励必须只发一次。
+        await manager.query(
+          'SELECT pg_advisory_xact_lock(hashtext($1)::bigint)',
+          [`level:${userId}:${cfg.id}`],
+        )
+        const previous = await manager.findOne(UserProgressEntity, {
+          where: { userId, levelId: cfg.id },
+        })
+        await this.upsertProgress(manager, userId, cfg.id, stars, result.score)
+        if (!previous?.completed) {
+          await this.economyService.addCoins(
+            userId,
+            stars * FIRST_CLEAR_COINS_PER_STAR,
+            manager,
+          )
+        }
       })
-      await this.upsertProgress(userId, cfg.id, stars, result.score)
-      if (!previous?.completed) {
-        await this.economyService.addCoins(userId, stars * 20)
-      }
     }
     // 成就钩子（8b）
     try {
@@ -431,12 +445,13 @@ export class LevelService {
   }
 
   private async upsertProgress(
+    manager: EntityManager,
     userId: number,
     levelId: string,
     stars: number,
     score: number,
   ): Promise<void> {
-    await this.progressRepo.query(
+    await manager.query(
       `INSERT INTO user_progress (user_id, level_id, stars, "bestScore", completed, "updatedAt")
        VALUES ($1, $2, $3, $4, true, NOW())
        ON CONFLICT (user_id, level_id) DO UPDATE SET

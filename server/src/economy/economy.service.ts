@@ -1,6 +1,6 @@
 import { Injectable, Logger, BadRequestException, ForbiddenException } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { EntityManager, Repository } from 'typeorm'
 import { Interval } from '@nestjs/schedule'
 import { UserEntity } from '../user/user.entity'
 
@@ -108,16 +108,37 @@ export class EconomyService {
     await this.userRepo.save(user)
   }
 
-  async addCoins(userId: number, amount: number): Promise<void> {
+  async addCoins(
+    userId: number,
+    amount: number,
+    manager?: EntityManager,
+  ): Promise<void> {
     if (!Number.isInteger(amount) || amount < 0) throw new BadRequestException('金币数量不合法')
     if (amount === 0) return
-    await this.userRepo.increment({ id: userId }, 'coins', amount)
+    await this.incrementCurrency(userId, 'coins', amount, manager)
   }
 
-  async addDiamonds(userId: number, amount: number): Promise<void> {
+  async addDiamonds(
+    userId: number,
+    amount: number,
+    manager?: EntityManager,
+  ): Promise<void> {
     if (!Number.isInteger(amount) || amount < 0) throw new BadRequestException('钻石数量不合法')
     if (amount === 0) return
-    await this.userRepo.increment({ id: userId }, 'diamonds', amount)
+    await this.incrementCurrency(userId, 'diamonds', amount, manager)
+  }
+
+  private async incrementCurrency(
+    userId: number,
+    column: 'coins' | 'diamonds',
+    amount: number,
+    manager?: EntityManager,
+  ): Promise<void> {
+    if (manager) {
+      await manager.increment(UserEntity, { id: userId }, column, amount)
+      return
+    }
+    await this.userRepo.increment({ id: userId }, column, amount)
   }
 
   @Interval(5 * 60 * 1000)
