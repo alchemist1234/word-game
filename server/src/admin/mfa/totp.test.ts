@@ -5,6 +5,7 @@ import {
   generateTotpSecret,
   totpCode,
   verifyTotp,
+  verifyTotpStep,
 } from './totp'
 
 /** RFC 6238 测试密钥（ASCII "12345678901234567890"） */
@@ -43,6 +44,16 @@ describe('TOTP (RFC 6238)', () => {
     expect(
       verifyTotp(RFC_SECRET, '07081804', { digits: 8, timestampMs: timestamp - 90_000 }),
     ).toBe(false)
+  })
+
+  it('returns the matched step for replay protection', () => {
+    const timestamp = 1111111109 * 1000
+    expect(
+      verifyTotpStep(RFC_SECRET, '07081804', { digits: 8, timestampMs: timestamp }),
+    ).toBe(Math.floor(timestamp / 1000 / 30))
+    expect(
+      verifyTotpStep(RFC_SECRET, '00000000', { digits: 8, timestampMs: timestamp }),
+    ).toBeNull()
   })
 
   it('rejects malformed codes and secrets', () => {

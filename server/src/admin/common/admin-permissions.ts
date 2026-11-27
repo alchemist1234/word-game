@@ -84,17 +84,6 @@ export function permissionsForRole(role: AdminRole): AdminPermission[] {
   return ADMIN_PERMISSIONS.filter((permission) => granted.has(permission))
 }
 
-/** 多角色权限并集；传入空数组时返回空权限 */
-export function permissionsForRoles(roles: readonly AdminRole[]): AdminPermission[] {
-  const granted = new Set<string>()
-  for (const role of roles) {
-    const set = LEGACY_ROLE_PERMISSIONS[role]
-    if (set.has('*')) return [...ADMIN_PERMISSIONS]
-    for (const permission of set) granted.add(permission)
-  }
-  return [...ADMIN_PERMISSIONS].filter((permission) => granted.has(permission))
-}
-
 export function isPermission(value: unknown): value is AdminPermission {
   return (
     typeof value === 'string' &&

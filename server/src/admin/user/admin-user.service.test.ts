@@ -64,6 +64,9 @@ function makeService(options: {
       if (sql.includes('COUNT(*)')) {
         return [{ count: options.otherSuperAdmins ?? 0 }]
       }
+      if (sql.includes('SELECT id FROM admin_roles')) {
+        return [{ id: '1' }]
+      }
       return undefined
     }),
   }
@@ -118,9 +121,22 @@ describe('AdminUserService', () => {
     expect(auditEntry.after).not.toHaveProperty('passwordHash')
     expect(ctx.manager.query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO admin_user_roles'),
-      [expect.any(Number), 'reviewer'],
+      [expect.any(Number), 1],
     )
     expect(ctx.role.refresh).toHaveBeenCalled()
+  })
+
+  it('rejects an unknown role instead of silently clearing bindings', async () => {
+    const ctx = makeService({})
+    ctx.manager.query.mockImplementationOnce(async () => [])
+    await expect(
+      ctx.service.create(
+        { username: 'newbie', password: 'abc123456789', role: 'reviewer', displayName: 'x' },
+        PRINCIPAL,
+        META,
+      ),
+    ).rejects.toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(ctx.role.refresh).not.toHaveBeenCalled()
   })
 
   it('rejects duplicate usernames', async () => {
@@ -161,8 +177,12 @@ describe('AdminUserService', () => {
       expect.objectContaining({ action: 'admin_user.update' }),
     )
     expect(ctx.manager.query).toHaveBeenCalledWith(
+      expect.stringContaining('DELETE FROM admin_user_roles'),
+      [2, 'super_admin', 'analyst'],
+    )
+    expect(ctx.manager.query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO admin_user_roles'),
-      [2, 'analyst'],
+      [2, 1],
     )
     expect(ctx.role.refresh).toHaveBeenCalled()
   })

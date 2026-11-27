@@ -81,23 +81,23 @@ export interface VerifyTotpOptions {
   periodSec?: number
 }
 
-/** 校验 TOTP，允许前后 window 个时间窗（默认 ±1） */
-export function verifyTotp(
+/** 校验 TOTP，返回命中的时间步（用于防重放）；失败返回 null */
+export function verifyTotpStep(
   secretBase32: string,
   token: string,
   options: VerifyTotpOptions = {},
-): boolean {
+): number | null {
   const digits = options.digits ?? DEFAULT_DIGITS
   const window = options.window ?? 1
   const periodSec = options.periodSec ?? DEFAULT_PERIOD_SEC
   const normalized = typeof token === 'string' ? token.replace(/\s/g, '') : ''
-  if (!new RegExp(`^\\d{${digits}}$`).test(normalized)) return false
+  if (!new RegExp(`^\\d{${digits}}$`).test(normalized)) return null
 
   let secret: Buffer
   try {
     secret = base32Decode(secretBase32)
   } catch {
-    return false
+    return null
   }
   const counter = Math.floor((options.timestampMs ?? Date.now()) / 1000 / periodSec)
   for (let offset = -window; offset <= window; offset += 1) {
@@ -106,10 +106,19 @@ export function verifyTotp(
       candidate.length === normalized.length &&
       timingSafeEqual(Buffer.from(candidate), Buffer.from(normalized))
     ) {
-      return true
+      return counter + offset
     }
   }
-  return false
+  return null
+}
+
+/** 校验 TOTP，允许前后 window 个时间窗（默认 ±1） */
+export function verifyTotp(
+  secretBase32: string,
+  token: string,
+  options: VerifyTotpOptions = {},
+): boolean {
+  return verifyTotpStep(secretBase32, token, options) !== null
 }
 
 export function buildOtpauthUri(params: {

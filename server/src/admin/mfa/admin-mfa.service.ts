@@ -1,12 +1,8 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { EntityManager, Repository } from 'typeorm'
 import { AdminMfaEntity } from './admin-mfa.entity'
-import {
-  buildOtpauthUri,
-  generateTotpSecret,
-  verifyTotp,
-} from './totp'
+import { buildOtpauthUri, generateTotpSecret, verifyTotpStep } from './totp'
 import {
   decryptMfaSecret,
   encryptMfaSecret,
@@ -32,6 +28,8 @@ export interface AdminMfaSetupResult {
 export interface AdminMfaVerifyResult {
   method: 'totp' | 'recovery'
   recoveryCodesLeft: number
+  /** 命中的 TOTP 时间步；恢复码为 undefined。用于防重放 */
+  totpStep?: number
 }
 
 /**
@@ -40,6 +38,14 @@ export interface AdminMfaVerifyResult {
  */
 @Injectable()
 export class AdminMfaService {
+  private readonly logger = new Logger(AdminMfaService.name)
+  // Guard 每个请求都会问一次启用状态，短 TTL 缓存避免逐请求查库
+  private readonly enabledCache = new Map<
+    number,
+    { value: boolean; expiresAt: number }
+  >()
+  private static readonly CACHE_TTL_MS = 30_000
+
   constructor(
     @InjectRepository(AdminMfaEntity)
     private readonly repo: Repository<AdminMfaEntity>,
@@ -50,11 +56,31 @@ export class AdminMfaService {
   }
 
   async isEnabled(adminId: number): Promise<boolean> {
-    const row = await this.repo.findOne({
-      where: { adminId },
-      select: { adminId: true, enabledAt: true },
-    })
-    return row?.enabledAt !== null && row?.enabledAt !== undefined
+    const cached = this.enabledCache.get(adminId)
+    if (cached && cached.expiresAt > Date.now()) return cached.value
+    try {
+      const row = await this.repo.findOne({
+        where: { adminId },
+        select: { adminId: true, enabledAt: true },
+      })
+      const value = Boolean(row?.enabledAt)
+      this.enabledCache.set(adminId, {
+        value,
+        expiresAt: Date.now() + AdminMfaService.CACHE_TTL_MS,
+      })
+      return value
+    } catch (error) {
+      // 表缺失/DB 抖动时按未开启处理，避免全部管理端接口 500；
+      // RBAC 同样会降级到 legacy，权限校验仍然生效
+      this.logger.warn(
+        `admin MFA state lookup failed: ${(error as Error).message}`,
+      )
+      return false
+    }
+  }
+
+  invalidate(adminId: number): void {
+    this.enabledCache.delete(adminId)
   }
 
   async status(adminId: number): Promise<AdminMfaStatus> {
@@ -64,10 +90,6 @@ export class AdminMfaService {
       enabledAt: row?.enabledAt ?? null,
       recoveryCodesLeft: row?.recoveryCodesHashed.length ?? 0,
     }
-  }
-
-  shouldRequire(role: string): boolean {
-    return config.admin.mfa.enforced && role === 'super_admin'
   }
 
   async beginSetup(
@@ -81,12 +103,17 @@ export class AdminMfaService {
 
     const secret = generateTotpSecret()
     const recoveryCodes = generateRecoveryCodes()
-    const entity = existing ?? repo.create({ adminId })
-    entity.secretEncrypted = encryptMfaSecret(secret)
-    entity.recoveryCodesHashed = recoveryCodes.map(hashRecoveryCode)
-    entity.enabledAt = null
-    entity.lastUsedAt = null
-    await repo.save(entity)
+    // upsert 避免并发 setup 触发主键冲突
+    await repo.upsert(
+      {
+        adminId,
+        secretEncrypted: encryptMfaSecret(secret),
+        recoveryCodesHashed: recoveryCodes.map(hashRecoveryCode),
+        enabledAt: null,
+        lastUsedAt: null,
+      },
+      ['adminId'],
+    )
 
     return {
       secret,
@@ -108,27 +135,40 @@ export class AdminMfaService {
     const row = await repo.findOne({ where: { adminId } })
     if (!row) throw adminErrors.mfaNotSetup()
     if (row.enabledAt) throw adminErrors.mfaAlreadyEnabled()
-    if (!verifyTotp(this.decryptOrFail(row), code)) {
+    if (verifyTotpStep(this.decryptOrFail(row), code) === null) {
       throw adminErrors.invalidMfaCode()
     }
     row.enabledAt = new Date()
     row.lastUsedAt = new Date()
     await repo.save(row)
+    this.invalidate(adminId)
   }
 
+  /**
+   * 登录校验：行锁内完成「校验 + 恢复码消费」，
+   * 恢复码消费与审计同事务，避免并发重复使用。
+   */
   async verifyForLogin(
+    manager: EntityManager,
     adminId: number,
     code: string,
   ): Promise<AdminMfaVerifyResult> {
-    const row = await this.repo.findOne({ where: { adminId } })
+    const repo = manager.getRepository(AdminMfaEntity)
+    const row = await repo
+      .createQueryBuilder('m')
+      .setLock('pessimistic_write')
+      .where('m.adminId = :adminId', { adminId })
+      .getOne()
     if (!row?.enabledAt) throw adminErrors.mfaNotEnabled()
 
-    if (verifyTotp(this.decryptOrFail(row), code)) {
+    const step = verifyTotpStep(this.decryptOrFail(row), code)
+    if (step !== null) {
       row.lastUsedAt = new Date()
-      await this.repo.save(row)
+      await repo.save(row)
       return {
         method: 'totp',
         recoveryCodesLeft: row.recoveryCodesHashed.length,
+        totpStep: step,
       }
     }
 
@@ -137,7 +177,7 @@ export class AdminMfaService {
     const remaining = row.recoveryCodesHashed.filter((_, index) => index !== matched)
     row.recoveryCodesHashed = remaining
     row.lastUsedAt = new Date()
-    await this.repo.save(row)
+    await repo.save(row)
     return { method: 'recovery', recoveryCodesLeft: remaining.length }
   }
 
@@ -145,13 +185,14 @@ export class AdminMfaService {
   async verifyTotpOnly(adminId: number, code: string): Promise<void> {
     const row = await this.repo.findOne({ where: { adminId } })
     if (!row?.enabledAt) throw adminErrors.mfaNotEnabled()
-    if (!verifyTotp(this.decryptOrFail(row), code)) {
+    if (verifyTotpStep(this.decryptOrFail(row), code) === null) {
       throw adminErrors.invalidMfaCode()
     }
   }
 
   async disable(manager: EntityManager, adminId: number): Promise<void> {
     await manager.getRepository(AdminMfaEntity).delete({ adminId })
+    this.invalidate(adminId)
   }
 
   async regenerateRecoveryCodes(
@@ -170,7 +211,11 @@ export class AdminMfaService {
   private decryptOrFail(row: AdminMfaEntity): string {
     try {
       return decryptMfaSecret(row.secretEncrypted)
-    } catch {
+    } catch (error) {
+      // 不含密文本身；用于区分密钥轮换/数据损坏与业务错误
+      this.logger.warn(
+        `admin MFA secret decrypt failed: ${(error as Error).message}`,
+      )
       throw adminErrors.mfaSecretInvalid()
     }
   }

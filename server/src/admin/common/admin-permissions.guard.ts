@@ -9,6 +9,7 @@ import { HttpStatus } from '@nestjs/common'
 import type { AdminPermission, AdminPrincipal } from './admin-principal'
 import { hasPermission } from './admin-permissions'
 import { AdminException, adminErrors } from './admin-exception'
+import { MFA_REQUIRED_ROLES } from './admin-principal'
 import { config } from '../../common/config'
 
 export const PERMISSION_KEY = 'admin:permission'
@@ -35,9 +36,10 @@ export class AdminPermissionsGuard implements CanActivate {
     }
 
     // 强制 MFA：super_admin 等在开启策略后必须完成绑定（auth/mfa 接口不走本 Guard）
+    const roles = principal.roleCodes.length > 0 ? principal.roleCodes : [principal.role]
     if (
       config.admin.mfa.enforced &&
-      (principal.role === 'super_admin' || principal.role === 'economy_operator') &&
+      roles.some((role) => MFA_REQUIRED_ROLES.includes(role)) &&
       !principal.mfaEnabled
     ) {
       throw adminErrors.mfaRequired()

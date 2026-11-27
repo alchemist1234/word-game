@@ -4,6 +4,7 @@ import type { AdminRoleEntity } from './admin-role.entity'
 import type { AdminPermissionEntity } from './admin-permission.entity'
 import type { AdminRolePermissionEntity } from './admin-role-permission.entity'
 import type { AdminUserRoleEntity } from './admin-user-role.entity'
+import { ADMIN_PERMISSIONS } from '../common/admin-principal'
 
 function makeService(): {
   service: AdminRoleService
@@ -53,7 +54,7 @@ function makeService(): {
 describe('AdminRoleService', () => {
   it('resolves the union of multiple RBAC roles', async () => {
     const { service } = makeService()
-    await service.refresh()
+    await expect(service.refresh()).resolves.toBe(true)
     expect(service.roleCodesForAdmin(7)).toEqual(['reviewer', 'analyst'])
     expect(service.permissionsForAdmin(7, 'reviewer').sort()).toEqual([
       'dashboard.read',
@@ -68,6 +69,33 @@ describe('AdminRoleService', () => {
     expect(service.roleCodesForAdmin(99)).toEqual([])
     expect(service.permissionsForAdmin(99, 'analyst')).toContain('analytics.read')
     expect(service.permissionsForAdmin(99, 'analyst')).not.toContain('word_apply.review')
+  })
+
+  it('grants super_admin the whole catalog (future permissions included)', async () => {
+    const { service, repositories } = makeService()
+    repositories.roles.find.mockResolvedValueOnce([
+      { id: '3', code: 'super_admin', name: '超管', description: null, builtin: true },
+    ])
+    repositories.rolePermissions.find.mockResolvedValueOnce([])
+    repositories.userRoles.find.mockResolvedValueOnce([{ adminId: '9', roleId: '3' }])
+    await service.refresh()
+    expect(service.permissionsForAdmin(9, 'reviewer').sort()).toEqual(
+      [...ADMIN_PERMISSIONS].sort(),
+    )
+  })
+
+  it('fails closed when every bound role code is unknown', async () => {
+    const { service, repositories } = makeService()
+    repositories.roles.find.mockResolvedValueOnce([
+      { id: '5', code: 'custom_role', name: '自定义', description: null, builtin: false },
+    ])
+    repositories.rolePermissions.find.mockResolvedValueOnce([
+      { roleId: '5', permissionCode: 'dashboard.read' },
+    ])
+    repositories.userRoles.find.mockResolvedValueOnce([{ adminId: '8', roleId: '5' }])
+    await service.refresh()
+    expect(service.roleCodesForAdmin(8)).toEqual([])
+    expect(service.permissionsForAdmin(8, 'super_admin')).toEqual([])
   })
 
   it('filters permissions outside the catalog', async () => {
@@ -88,11 +116,11 @@ describe('AdminRoleService', () => {
     expect(service.findRole('missing')).toBeNull()
   })
 
-  it('keeps the previous snapshot when a reload fails', async () => {
+  it('keeps the previous snapshot and reports failure on a reload error', async () => {
     const { service, repositories } = makeService()
     await service.refresh()
     repositories.roles.find.mockRejectedValueOnce(new Error('db down'))
-    await expect(service.refresh()).rejects.toThrow('db down')
+    await expect(service.refresh()).resolves.toBe(false)
     expect(service.roleCodesForAdmin(7)).toEqual(['reviewer', 'analyst'])
   })
 })

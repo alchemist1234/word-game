@@ -28,8 +28,8 @@ export class AdminUserEntity {
   @Column({ type: 'varchar', length: 255, name: 'password_hash', select: false })
   passwordHash!: string
 
-  @Column({ type: 'varchar', length: 16 })
-  role!: string // super_admin | reviewer | analyst
+  @Column({ type: 'varchar', length: 32 })
+  role!: string // 主角色（兼容字段）；权限以 admin_user_roles 的 RBAC 并集为准
 
   @Column({ type: 'varchar', length: 16, default: 'active' })
   status!: string // active | disabled

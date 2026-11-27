@@ -2,6 +2,7 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
+  createHmac,
   randomBytes,
   timingSafeEqual,
 } from 'crypto'
@@ -20,6 +21,13 @@ const DEFAULT_RECOVERY_CODE_COUNT = 10
 function deriveKey(): Buffer {
   return createHash('sha256')
     .update(`admin-mfa:${config.admin.mfa.secret}`)
+    .digest()
+}
+
+/** 恢复码哈希使用独立派生的服务端密钥（HMAC），避免库泄露后离线枚举 */
+function recoveryKey(): Buffer {
+  return createHash('sha256')
+    .update(`admin-mfa-recovery-key:${config.admin.mfa.secret}`)
     .digest()
 }
 
@@ -72,8 +80,8 @@ export function normalizeRecoveryCode(input: string): string {
 }
 
 export function hashRecoveryCode(code: string): string {
-  return createHash('sha256')
-    .update(`admin-mfa-recovery:${normalizeRecoveryCode(code)}`)
+  return createHmac('sha256', recoveryKey())
+    .update(normalizeRecoveryCode(code))
     .digest('hex')
 }
 

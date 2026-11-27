@@ -102,7 +102,7 @@ export class AdminUserService {
             displayName: displayName.length > 0 ? displayName : username,
           }),
         )
-        await this.assignRole(manager, Number(created.id), dto.role)
+        await this.assignRole(manager, Number(created.id), dto.role, null)
         await this.auditService.log(manager, {
           adminId: principal.id,
           actorName: principal.username,
@@ -171,7 +171,7 @@ export class AdminUserService {
 
       await repo.save(admin)
       if (dto.role !== undefined && before.role !== admin.role) {
-        await this.assignRole(manager, Number(admin.id), admin.role)
+        await this.assignRole(manager, Number(admin.id), admin.role, before.role)
       }
       await this.auditService.log(manager, {
         adminId: principal.id,
@@ -297,18 +297,45 @@ export class AdminUserService {
     }
   }
 
-  /** 双写：admin_users.role（兼容）+ admin_user_roles（RBAC 真源） */
+  /**
+   * 双写：admin_users.role（兼容）+ admin_user_roles（RBAC 真源）。
+   * 只替换「legacy 旧角色 + 目标角色」的绑定，保留其它 RBAC 授予的多角色；
+   * 角色不存在时直接报错，避免静默清空绑定。
+   */
   private async assignRole(
     manager: EntityManager,
     adminId: number,
     roleCode: string,
+    previousRoleCode: string | null,
   ): Promise<void> {
-    await manager.query('DELETE FROM admin_user_roles WHERE admin_id = $1', [adminId])
+    const rows = await manager.query<Array<{ id: string | number }>>(
+      'SELECT id FROM admin_roles WHERE code = $1',
+      [roleCode],
+    )
+    if (rows.length === 0) {
+      throw adminErrors.invalidInput(`未知角色：${roleCode}`)
+    }
+    const roleId = Number(rows[0].id)
+    if (previousRoleCode) {
+      await manager.query(
+        `DELETE FROM admin_user_roles
+         WHERE admin_id = $1
+           AND role_id IN (
+             SELECT id FROM admin_roles WHERE code IN ($2, $3)
+           )`,
+        [adminId, previousRoleCode, roleCode],
+      )
+    } else {
+      await manager.query(
+        'DELETE FROM admin_user_roles WHERE admin_id = $1 AND role_id = $2',
+        [adminId, roleId],
+      )
+    }
     await manager.query(
       `INSERT INTO admin_user_roles (admin_id, role_id)
-       SELECT $1, id FROM admin_roles WHERE code = $2
+       VALUES ($1, $2)
        ON CONFLICT DO NOTHING`,
-      [adminId, roleCode],
+      [adminId, roleId],
     )
   }
 

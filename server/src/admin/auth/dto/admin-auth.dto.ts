@@ -44,6 +44,10 @@ export class VerifyMfaLoginDto {
 
 export class EnableMfaDto {
   @IsString()
+  @Length(1, 64)
+  password!: string
+
+  @IsString()
   @Matches(/^\d{6}$/, { message: '请输入 6 位动态验证码' })
   code!: string
 }

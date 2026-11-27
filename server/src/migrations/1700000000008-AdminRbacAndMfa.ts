@@ -249,14 +249,9 @@ export class AdminRbacAndMfa1700000000008 implements MigrationInterface {
   }
 
   public async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query(`
-      ALTER TABLE "admin_users" DROP CONSTRAINT IF EXISTS "CHK_admin_users_role"
-    `)
-    await queryRunner.query(`
-      ALTER TABLE "admin_users"
-        ADD CONSTRAINT "CHK_admin_users_role"
-        CHECK ("role" IN ('super_admin', 'reviewer', 'analyst'))
-    `)
+    // 注意：不回退 admin_users.role 的 CHECK 收窄。
+    // 回滚时库中可能仍有 P1 角色（support/economy_operator…），
+    // 收窄约束会失败并让整个回滚中断；放宽后的 CHECK 对 P0 代码完全兼容。
     await queryRunner.query('DROP TABLE IF EXISTS "admin_mfa"')
     await queryRunner.query('DROP TABLE IF EXISTS "admin_user_roles"')
     await queryRunner.query('DROP TABLE IF EXISTS "admin_role_permissions"')

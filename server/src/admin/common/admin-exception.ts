@@ -112,7 +112,7 @@ export const adminErrors = {
     ),
   invalidMfaCode: () =>
     new AdminException(
-      HttpStatus.UNAUTHORIZED,
+      HttpStatus.BAD_REQUEST,
       'INVALID_MFA_CODE',
       '验证码或恢复码不正确',
     ),

@@ -74,6 +74,7 @@ function makeService(options: {
     isLocked: jest.Mock
     recordFailure: jest.Mock
     clear: jest.Mock
+    claimOnce: jest.Mock
   }
   role: { roleCodesForAdmin: jest.Mock; permissionsForAdmin: jest.Mock }
   mfa: {
@@ -122,6 +123,7 @@ function makeService(options: {
     isLocked: jest.fn(async () => options.locked ?? false),
     recordFailure: jest.fn(async () => options.lockedAfterFailure ?? false),
     clear: jest.fn(async () => undefined),
+    claimOnce: jest.fn(async () => true),
   }
   const role = {
     roleCodesForAdmin: jest.fn(() => ['super_admin']),
@@ -142,9 +144,11 @@ function makeService(options: {
     enable: jest.fn(async () => undefined),
     verifyForLogin: jest.fn(async () => {
       if (options.verifyError) throw options.verifyError
+      const method = options.verifyMethod ?? 'totp'
       return {
-        method: options.verifyMethod ?? 'totp',
+        method,
         recoveryCodesLeft: options.recoveryCodesLeft ?? 10,
+        totpStep: method === 'totp' ? 5_800_000 : undefined,
       }
     }),
     verifyTotpOnly: jest.fn(async () => undefined),
@@ -255,7 +259,11 @@ describe('AdminAuthService', () => {
     const result = await ctx.service.verifyMfaLogin('ticket', '123456', META)
     expect(result.token).toBe('signed-token')
     expect(ctx.token.verifyMfaTicket).toHaveBeenCalledWith('ticket')
-    expect(ctx.mfa.verifyForLogin).toHaveBeenCalledWith(1, '123456')
+    expect(ctx.mfa.verifyForLogin).toHaveBeenCalledWith(ctx.manager, 1, '123456')
+    expect(ctx.limiter.claimOnce).toHaveBeenCalledWith(
+      'admin_mfa_step:1:5800000',
+      90,
+    )
     expect(ctx.audit.log).toHaveBeenCalledWith(
       null,
       expect.objectContaining({ action: 'auth.login.success', note: 'MFA' }),
@@ -277,19 +285,71 @@ describe('AdminAuthService', () => {
     expect(ctx.token.sign).not.toHaveBeenCalled()
   })
 
-  it('audits recovery code usage', async () => {
+  it('audits recovery code usage in the same transaction', async () => {
     const ctx = makeService({ mfaEnabled: true, verifyMethod: 'recovery' })
     await ctx.service.verifyMfaLogin('ticket', 'ABCD-EFGH', META)
     expect(ctx.audit.log).toHaveBeenCalledWith(
-      null,
+      ctx.manager,
       expect.objectContaining({ action: 'auth.mfa.recovery_used' }),
     )
+  })
+
+  it('rejects a replayed TOTP step', async () => {
+    const ctx = makeService({ mfaEnabled: true })
+    // 第一次是票据消费，第二次是时间步消费
+    ctx.limiter.claimOnce.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    await expect(
+      ctx.service.verifyMfaLogin('ticket', '123456', META),
+    ).rejects.toMatchObject({ code: 'INVALID_MFA_CODE' })
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ action: 'auth.mfa.failed', note: '验证码重放' }),
+    )
+  })
+
+  it('rejects a replayed MFA ticket', async () => {
+    const ctx = makeService({ mfaEnabled: true })
+    ctx.limiter.claimOnce.mockResolvedValueOnce(false)
+    await expect(
+      ctx.service.verifyMfaLogin('ticket', '123456', META),
+    ).rejects.toMatchObject({ code: 'INVALID_MFA_TICKET' })
   })
 
   it('reports MFA status with the policy requirement', async () => {
     const ctx = makeService({ mfaEnabled: false })
     const status = await ctx.service.mfaStatus(PRINCIPAL)
     expect(status).toMatchObject({ enabled: false, required: true })
+  })
+
+  it('requires the current password before enabling MFA', async () => {
+    const ctx = makeService({})
+    const result = await ctx.service.enableMfa(PRINCIPAL, 'abc123456789', '123456', META)
+    expect(ctx.password.verify).toHaveBeenCalledWith(
+      'abc123456789',
+      expect.anything(),
+    )
+    expect(ctx.mfa.enable).toHaveBeenCalledWith(ctx.manager, 1, '123456')
+    expect(result).toMatchObject({ enabled: false })
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      ctx.manager,
+      expect.objectContaining({ action: 'auth.mfa.enable' }),
+    )
+  })
+
+  it('audits and rate-limits failed code attempts when disabling MFA', async () => {
+    const ctx = makeService({})
+    ctx.mfa.verifyTotpOnly.mockRejectedValueOnce(adminErrors.invalidMfaCode())
+    await expect(
+      ctx.service.disableMfa(PRINCIPAL, 'abc123456789', '000000', META),
+    ).rejects.toMatchObject({ code: 'INVALID_MFA_CODE' })
+    expect(ctx.limiter.recordFailure).toHaveBeenCalledWith(
+      'admin_mfa_manage_fail:user:1',
+      'admin_mfa_manage_lock:user:1',
+    )
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ action: 'auth.mfa.failed' }),
+    )
   })
 
   it('creates the MFA secret inside a transaction with an audit entry', async () => {

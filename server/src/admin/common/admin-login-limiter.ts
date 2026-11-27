@@ -28,6 +28,21 @@ export class AdminLoginLimiter {
     return count <= limit
   }
 
+  /** SET NX：一次性票据/验证码防重放；Redis 异常时放行 */
+  async claimOnce(key: string, ttlSec: number): Promise<boolean> {
+    if (this.redis.status !== 'ready') {
+      this.warn('admin claim skipped: redis not ready')
+      return true
+    }
+    try {
+      const result = await this.redis.set(key, '1', 'EX', ttlSec, 'NX')
+      return result === 'OK'
+    } catch (error) {
+      this.warn(`admin claim skipped: ${(error as Error).message}`)
+      return true
+    }
+  }
+
   async isLocked(lockKey: string): Promise<boolean> {
     try {
       const exists = await this.redis.exists(lockKey)

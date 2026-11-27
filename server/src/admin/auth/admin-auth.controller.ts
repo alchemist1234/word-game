@@ -92,7 +92,12 @@ export class AdminAuthController {
     @CurrentAdmin() admin: AdminPrincipal,
     @Req() req: AdminRequestMeta,
   ) {
-    return this.authService.enableMfa(admin, body.code, requestAuditMeta(req))
+    return this.authService.enableMfa(
+      admin,
+      body.password,
+      body.code,
+      requestAuditMeta(req),
+    )
   }
 
   @Post('mfa/disable')

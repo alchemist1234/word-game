@@ -206,9 +206,25 @@ export class AdminAuthService {
       throw adminErrors.unauthorized('账号角色异常')
     }
 
+    // 行锁内校验并消费恢复码；恢复码使用审计与消费同事务
     let verified
     try {
-      verified = await this.mfaService.verifyForLogin(adminId, code)
+      verified = await this.dataSource.transaction(async (manager) => {
+        const result = await this.mfaService.verifyForLogin(manager, adminId, code)
+        if (result.method === 'recovery') {
+          await this.auditService.log(manager, {
+            adminId,
+            actorName: admin.username,
+            action: 'auth.mfa.recovery_used',
+            targetType: 'admin_user',
+            targetId: String(adminId),
+            after: { recoveryCodesLeft: result.recoveryCodesLeft },
+            ip: meta.ip,
+            userAgent: meta.userAgent,
+          })
+        }
+        return result
+      })
     } catch (error) {
       await this.auditService.log(null, {
         adminId,
@@ -221,17 +237,44 @@ export class AdminAuthService {
       })
       throw error
     }
-    if (verified.method === 'recovery') {
+
+    // 防重放：同一票据只能换取一次 token；同一 TOTP 时间步只能成功一次。
+    // 先消费票据再消费时间步，避免重放票据顺带烧掉一枚有效验证码。
+    const ticketClaimed = await this.limiter.claimOnce(
+      `admin_mfa_ticket:${payload.jti}`,
+      config.admin.mfa.ticketTtlSeconds,
+    )
+    if (!ticketClaimed) {
       await this.auditService.log(null, {
         adminId,
         actorName: admin.username,
-        action: 'auth.mfa.recovery_used',
+        action: 'auth.mfa.failed',
         targetType: 'admin_user',
         targetId: String(adminId),
-        after: { recoveryCodesLeft: verified.recoveryCodesLeft },
+        note: '票据已使用',
         ip: meta.ip,
         userAgent: meta.userAgent,
       })
+      throw adminErrors.invalidMfaTicket()
+    }
+    if (verified.totpStep !== undefined) {
+      const stepClaimed = await this.limiter.claimOnce(
+        `admin_mfa_step:${adminId}:${verified.totpStep}`,
+        90,
+      )
+      if (!stepClaimed) {
+        await this.auditService.log(null, {
+          adminId,
+          actorName: admin.username,
+          action: 'auth.mfa.failed',
+          targetType: 'admin_user',
+          targetId: String(adminId),
+          note: '验证码重放',
+          ip: meta.ip,
+          userAgent: meta.userAgent,
+        })
+        throw adminErrors.invalidMfaCode()
+      }
     }
 
     const lastLoginAt = new Date()
@@ -315,9 +358,11 @@ export class AdminAuthService {
 
   async mfaStatus(principal: AdminPrincipal): Promise<AdminMfaStatusView> {
     const status = await this.mfaService.status(principal.id)
+    const roles =
+      principal.roleCodes.length > 0 ? principal.roleCodes : [principal.role]
     return {
       ...status,
-      required: MFA_REQUIRED_ROLES.includes(principal.role),
+      required: roles.some((role) => MFA_REQUIRED_ROLES.includes(role)),
       enforced: config.admin.mfa.enforced,
     }
   }
@@ -347,9 +392,11 @@ export class AdminAuthService {
 
   async enableMfa(
     principal: AdminPrincipal,
+    password: string,
     code: string,
     meta: AdminRequestAuditMeta,
   ): Promise<AdminMfaStatusView> {
+    await this.assertPasswordWithLimit(principal.id, password)
     await this.dataSource.transaction(async (manager) => {
       await this.mfaService.enable(manager, principal.id, code)
       await this.auditService.log(manager, {
@@ -372,7 +419,36 @@ export class AdminAuthService {
     meta: AdminRequestAuditMeta,
   ): Promise<{ ok: true }> {
     await this.assertPasswordWithLimit(principal.id, password)
-    await this.mfaService.verifyTotpOnly(principal.id, code)
+    const failKey = `admin_mfa_manage_fail:user:${principal.id}`
+    const lockKey = `admin_mfa_manage_lock:user:${principal.id}`
+    if (await this.limiter.isLocked(lockKey)) {
+      throw adminErrors.rateLimited('验证码尝试次数过多，请稍后再试')
+    }
+    const allowed = await this.limiter.consumeWindow(
+      `admin_mfa_manage:user:${principal.id}`,
+      MFA_VERIFY_WINDOW_LIMIT,
+      config.admin.login.windowSec,
+    )
+    if (!allowed) {
+      throw adminErrors.rateLimited('验证码尝试次数过多，请稍后再试')
+    }
+    try {
+      await this.mfaService.verifyTotpOnly(principal.id, code)
+    } catch (error) {
+      await this.limiter.recordFailure(failKey, lockKey)
+      await this.auditService.log(null, {
+        adminId: principal.id,
+        actorName: principal.username,
+        action: 'auth.mfa.failed',
+        targetType: 'admin_user',
+        targetId: String(principal.id),
+        note: '关闭二次验证失败',
+        ip: meta.ip,
+        userAgent: meta.userAgent,
+      })
+      throw error
+    }
+    await this.limiter.clear(failKey, lockKey)
     await this.dataSource.transaction(async (manager) => {
       await this.mfaService.disable(manager, principal.id)
       await this.auditService.log(manager, {
@@ -436,6 +512,11 @@ export class AdminAuthService {
     adminId: number,
     password: string,
   ): Promise<void> {
+    const failKey = `admin_security_fail:user:${adminId}`
+    const lockKey = `admin_security_lock:user:${adminId}`
+    if (await this.limiter.isLocked(lockKey)) {
+      throw adminErrors.rateLimited('密码校验失败次数过多，请稍后再试')
+    }
     const allowed = await this.limiter.consumeWindow(
       `admin_security:user:${adminId}`,
       SECURITY_PASSWORD_WINDOW_LIMIT,
@@ -448,14 +529,13 @@ export class AdminAuthService {
     if (!admin) throw adminErrors.unauthorized()
     const matched = await this.passwordService.verify(password, admin.passwordHash)
     if (!matched) {
-      const failKey = `admin_security_fail:user:${adminId}`
-      const lockKey = `admin_security_lock:user:${adminId}`
       const locked = await this.limiter.recordFailure(failKey, lockKey)
       if (locked) {
         throw adminErrors.rateLimited('密码错误次数过多，请稍后再试')
       }
       throw adminErrors.invalidPassword()
     }
+    await this.limiter.clear(failKey, lockKey)
   }
 
   private async toProfile(admin: AdminUserEntity): Promise<AdminProfileView> {

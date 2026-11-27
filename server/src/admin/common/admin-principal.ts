@@ -149,6 +149,8 @@ export interface AdminMfaTicketPayload {
   sub: number
   type: 'admin-mfa'
   ver: number
+  /** 一次性票据 id，成功换取 token 后在 Redis 标记已用 */
+  jti: string
   iat?: number
   exp?: number
 }
