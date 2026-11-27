@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
 import { join } from 'path'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { ScheduleModule } from '@nestjs/schedule'
@@ -42,6 +43,7 @@ import { OutboxEventEntity } from './outbox/outbox-event.entity'
 import { SeasonSettlementEntity } from './rank/season-settlement.entity'
 import { OutboxModule } from './outbox/outbox.module'
 import { HealthModule } from './health/health.module'
+import { RateLimitGuard } from './common/rate-limit.guard'
 
 @Module({
   imports: [
@@ -98,6 +100,12 @@ import { HealthModule } from './health/health.module'
     WordApplyModule,
     OutboxModule,
     HealthModule,
+  ],
+  providers: [
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
   ],
 })
 export class AppModule {}

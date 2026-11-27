@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core'
 import { ValidationPipe } from '@nestjs/common'
 import { WsAdapter } from '@nestjs/platform-ws'
+import type { NestExpressApplication } from '@nestjs/platform-express'
 import { AppModule } from './app.module'
 import { config } from './common/config'
 
@@ -11,7 +12,9 @@ async function bootstrap() {
   if (config.app.isProduction && !config.jwtSecret) {
     throw new Error('生产环境必须设置 JWT_SECRET')
   }
-  const app = await NestFactory.create(AppModule)
+  const app = await NestFactory.create<NestExpressApplication>(AppModule)
+  // 线上通常经 Nginx/网关反代，信任一层代理以取得客户端 IP。
+  app.set('trust proxy', config.app.trustProxy)
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }))
   app.setGlobalPrefix('api')
   app.enableCors({ origin: config.app.corsOrigin })

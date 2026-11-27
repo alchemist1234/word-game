@@ -19,6 +19,9 @@ import {
   MAX_REQUEST_ID_LENGTH,
   MAX_WORD_LENGTH,
   MIN_WORD_LENGTH,
+  WS_MATCH_JOIN_LIMIT,
+  WS_RATE_WINDOW_MS,
+  WS_SUBMIT_WORD_LIMIT,
 } from '../common/validation'
 /** client -> userId 映射（单实例，迭代6多实例时改 Redis） */
 const clientData = new WeakMap<WebSocket, { userId: number }>()
@@ -35,6 +38,10 @@ export class GameGateway
   implements OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit
 {
   private readonly logger = new Logger(GameGateway.name)
+  private readonly wsLimits = new Map<
+    number,
+    Map<string, { windowStart: number; count: number }>
+  >()
 
   constructor(
     private readonly gameService: GameService,
@@ -78,6 +85,7 @@ export class GameGateway
       // 刷新/重连场景旧连接 close 晚到时不误伤新连接（否则重连后对局仍被 30s 判负/广播丢失）
       if (this.matchService.isCurrentClient(data.userId, client)) {
         this.matchService.unregisterClient(data.userId, client)
+        this.wsLimits.delete(data.userId)
         // 对战中断线：通知 MatchService 启动 30s 宽限
         this.matchService.handleDisconnect(data.userId)
         this.logger.log(`Client disconnected: userId=${data.userId}`)
@@ -97,14 +105,29 @@ export class GameGateway
     if (!data) {
       return { event: 'error', data: { message: 'unauthorized' } }
     }
+    const message = this.unwrapMessage<{
+      sid: string
+      word: string
+      cells: number[][]
+      requestId?: string
+    }>(payload)
+    if (!this.allowWsMessage(
+      data.userId,
+      'submit_word',
+      WS_SUBMIT_WORD_LIMIT,
+      WS_RATE_WINDOW_MS,
+    )) {
+      return {
+        event: 'error',
+        data: {
+          code: 'RATE_LIMITED',
+          message: '请求过于频繁，请稍后再试',
+          requestId: message?.requestId,
+        },
+      }
+    }
     let requestId: string | undefined
     try {
-      const message = this.unwrapMessage<{
-        sid: string
-        word: string
-        cells: number[][]
-        requestId?: string
-      }>(payload)
       requestId = message?.requestId
       if (
         !message ||
@@ -169,6 +192,17 @@ export class GameGateway
     if (!data) {
       return { event: 'error', data: { message: 'unauthorized' } }
     }
+    if (!this.allowWsMessage(
+      data.userId,
+      'match_join',
+      WS_MATCH_JOIN_LIMIT,
+      WS_RATE_WINDOW_MS,
+    )) {
+      return {
+        event: 'error',
+        data: { code: 'RATE_LIMITED', message: '请求过于频繁，请稍后再试' },
+      }
+    }
     const message = this.unwrapMessage<{ matchId: string }>(payload)
     if (!message?.matchId) {
       return { event: 'error', data: { message: 'missing matchId' } }
@@ -176,6 +210,28 @@ export class GameGateway
     this.matchService.registerClient(data.userId, client)
     await this.matchService.handleJoin(data.userId, message.matchId)
     return { event: 'match_join_ack', data: { matchId: message.matchId } }
+  }
+
+  private allowWsMessage(
+    userId: number,
+    event: string,
+    limit: number,
+    windowMs: number,
+  ): boolean {
+    const now = Date.now()
+    let buckets = this.wsLimits.get(userId)
+    if (!buckets) {
+      buckets = new Map()
+      this.wsLimits.set(userId, buckets)
+    }
+    const current = buckets.get(event)
+    if (!current || now - current.windowStart >= windowMs) {
+      buckets.set(event, { windowStart: now, count: 1 })
+      return true
+    }
+    if (current.count >= limit) return false
+    current.count += 1
+    return true
   }
 
   private unwrapMessage<T>(payload: unknown): T | null {

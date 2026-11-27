@@ -34,6 +34,11 @@ export const config = {
     isProduction,
     port: positiveInt(process.env.PORT, 3000),
     corsOrigin: process.env.CORS_ORIGIN || '*',
+    // 默认信任一层反向代理；容器直连场景可设 TRUST_PROXY=false。
+    trustProxy:
+      process.env.TRUST_PROXY === 'false'
+        ? false
+        : positiveInt(process.env.TRUST_PROXY, 1),
   },
   jwtSecret: process.env.JWT_SECRET || (isProduction ? '' : 'wordgame-dev-secret-iterate4'),
   db: {

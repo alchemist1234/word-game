@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Req, Query, UseGuards } from '@nestjs/comm
 import { JwtAuthGuard } from '../auth/jwt.guard'
 import { ItemService } from './item.service'
 import { BuyItemDto, UseItemDto } from './dto'
+import { RateLimit } from '../common/rate-limit.decorator'
 
 @Controller()
 @UseGuards(JwtAuthGuard)
@@ -25,6 +26,7 @@ export class ItemController {
   }
 
   @Post('item/use')
+  @RateLimit({ limit: 30, windowSec: 60 })
   useItem(
     @Body() dto: UseItemDto,
     @Req() req: { user: { userId: number } },
@@ -33,6 +35,7 @@ export class ItemController {
   }
 
   @Post('shop/buy')
+  @RateLimit({ limit: 20, windowSec: 60 })
   buy(
     @Body() dto: BuyItemDto,
     @Req() req: { user: { userId: number } },

@@ -2,6 +2,7 @@ import { Controller, Get, Post, Body, Query, Req, UseGuards } from '@nestjs/comm
 import { JwtAuthGuard } from '../auth/jwt.guard'
 import { WordApplyService } from './word-apply.service'
 import { ApplyWordDto } from './word-apply.dto'
+import { RateLimit } from '../common/rate-limit.decorator'
 
 @Controller('word-applies')
 @UseGuards(JwtAuthGuard)
@@ -9,6 +10,7 @@ export class WordApplyController {
   constructor(private readonly wordApplyService: WordApplyService) {}
 
   @Post()
+  @RateLimit({ limit: 10, windowSec: 60 })
   apply(
     @Body() body: ApplyWordDto,
     @Req() req: { user: { userId: number } },

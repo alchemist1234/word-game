@@ -9,3 +9,6 @@ export const MAX_PURCHASE_QTY = 99
 export const MAX_LEVEL_ID_LENGTH = 8
 export const LEVEL_ID_PATTERN = /^\d+-\d+$/
 export const PHONE_PATTERN = /^\d{6,20}$/
+export const WS_SUBMIT_WORD_LIMIT = 30
+export const WS_MATCH_JOIN_LIMIT = 5
+export const WS_RATE_WINDOW_MS = 1000
