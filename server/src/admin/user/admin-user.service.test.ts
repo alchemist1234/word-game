@@ -1,0 +1,155 @@
+import type { Repository } from 'typeorm'
+import { AdminUserService } from './admin-user.service'
+import type { AdminUserEntity } from './admin-user.entity'
+import type { AdminPasswordService } from '../auth/admin-password.service'
+import type { AdminAuditService } from '../audit/admin-audit.service'
+import type { AdminPrincipal } from '../common/admin-principal'
+
+const PRINCIPAL: AdminPrincipal = {
+  id: 1,
+  username: 'root',
+  displayName: '超级管理员',
+  role: 'super_admin',
+  permissions: ['admin.manage'],
+}
+
+const META = { ip: '10.0.0.1', userAgent: 'jest' }
+
+function makeAdmin(overrides: Partial<AdminUserEntity> = {}): AdminUserEntity {
+  return {
+    id: 2,
+    username: 'reviewer',
+    displayName: '审核员',
+    role: 'reviewer',
+    status: 'active',
+    tokenVersion: 0,
+    passwordHash: 'hash',
+    lastLoginAt: null,
+    passwordChangedAt: new Date('2026-01-01T00:00:00Z'),
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    updatedAt: new Date('2026-01-01T00:00:00Z'),
+    ...overrides,
+  } as AdminUserEntity
+}
+
+function makeService(options: {
+  admin?: AdminUserEntity | null
+  otherSuperAdmins?: number
+}): {
+  service: AdminUserService
+  repo: { findOne: jest.Mock; count: jest.Mock; create: jest.Mock; save: jest.Mock }
+  audit: { log: jest.Mock }
+} {
+  const repo = {
+    findOne: jest.fn(async () => options.admin ?? null),
+    count: jest.fn(async () => options.otherSuperAdmins ?? 0),
+    create: jest.fn((value: Partial<AdminUserEntity>) => makeAdmin(value)),
+    save: jest.fn(async (value: AdminUserEntity) => value),
+  }
+  const password = {
+    hash: jest.fn(async () => 'hashed'),
+    verify: jest.fn(async () => true),
+  }
+  const audit = { log: jest.fn(async () => undefined) }
+  const service = new AdminUserService(
+    repo as unknown as Repository<AdminUserEntity>,
+    password as unknown as AdminPasswordService,
+    audit as unknown as AdminAuditService,
+  )
+  return { service, repo, audit }
+}
+
+describe('AdminUserService', () => {
+  it('creates an admin with a hashed password and audits without secrets', async () => {
+    const ctx = makeService({})
+    const created = await ctx.service.create(
+      {
+        username: ' reviewer2 ',
+        password: 'abc123456789',
+        role: 'reviewer',
+        displayName: '审核员二',
+      },
+      PRINCIPAL,
+      META,
+    )
+    expect(created).toMatchObject({ username: 'reviewer2', role: 'reviewer' })
+    expect(ctx.repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ passwordHash: 'hashed', status: 'active' }),
+    )
+    const auditEntry = ctx.audit.log.mock.calls[0][1] as { after: Record<string, unknown> }
+    expect(auditEntry.after).not.toHaveProperty('password')
+    expect(auditEntry.after).not.toHaveProperty('passwordHash')
+  })
+
+  it('rejects duplicate usernames', async () => {
+    const ctx = makeService({ admin: makeAdmin() })
+    await expect(
+      ctx.service.create(
+        { username: 'reviewer', password: 'abc123456789', role: 'reviewer', displayName: 'x' },
+        PRINCIPAL,
+        META,
+      ),
+    ).rejects.toMatchObject({ code: 'ADMIN_USER_EXISTS', status: 409 })
+  })
+
+  it('refuses to demote the last active super_admin', async () => {
+    const ctx = makeService({
+      admin: makeAdmin({ role: 'super_admin' }),
+      otherSuperAdmins: 0,
+    })
+    await expect(
+      ctx.service.update(2, { role: 'analyst' }, PRINCIPAL, META),
+    ).rejects.toMatchObject({ code: 'LAST_SUPER_ADMIN', status: 409 })
+  })
+
+  it('allows demotion when another active super_admin exists', async () => {
+    const ctx = makeService({
+      admin: makeAdmin({ role: 'super_admin' }),
+      otherSuperAdmins: 1,
+    })
+    await expect(
+      ctx.service.update(2, { role: 'analyst' }, PRINCIPAL, META),
+    ).resolves.toMatchObject({ role: 'analyst' })
+  })
+
+  it('refuses to disable the last active super_admin', async () => {
+    const ctx = makeService({
+      admin: makeAdmin({ role: 'super_admin' }),
+      otherSuperAdmins: 0,
+    })
+    await expect(ctx.service.disable(2, PRINCIPAL, META)).rejects.toMatchObject({
+      code: 'LAST_SUPER_ADMIN',
+    })
+  })
+
+  it('disables an admin and bumps token_version so old tokens die', async () => {
+    const ctx = makeService({ admin: makeAdmin() })
+    const result = await ctx.service.disable(2, PRINCIPAL, META)
+    expect(result.status).toBe('disabled')
+    expect(ctx.repo.save).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'disabled', tokenVersion: 1 }),
+    )
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ action: 'admin_user.disable' }),
+    )
+  })
+
+  it('bumps token_version on password reset', async () => {
+    const ctx = makeService({ admin: makeAdmin({ tokenVersion: 3 }) })
+    const result = await ctx.service.resetPassword(2, 'abc123456789', PRINCIPAL, META)
+    expect(result).toEqual({ ok: true, tokenVersion: 4 })
+    expect(ctx.audit.log).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ action: 'admin_user.reset_password' }),
+    )
+  })
+
+  it('returns 404 for unknown admins', async () => {
+    const ctx = makeService({ admin: null })
+    await expect(ctx.service.disable(404, PRINCIPAL, META)).rejects.toMatchObject({
+      code: 'ADMIN_USER_NOT_FOUND',
+      status: 404,
+    })
+  })
+})

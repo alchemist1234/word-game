@@ -17,12 +17,11 @@ import { DictionaryEntity } from '../dictionary/dictionary.entity'
 import { DictionaryService } from '../dictionary/dictionary.service'
 import { validatePath } from '../game/check'
 import type { CellPos } from '../grid-gen/types'
-import sensitiveWords from '../../data/sensitive-words.json'
+import { SensitiveWordService } from '../sensitive-word/sensitive-word.service'
 
 const WORD_RE = /^[\u4e00-\u9fff]{2,6}$/
 const PENDING = 'pending'
 const AUTO_MERGED = 'auto_merged'
-const BLOCKED_WORDS = new Set((sensitiveWords as string[]).map((word) => word.trim()))
 
 export interface ApplyResult {
   applied: boolean
@@ -45,6 +44,7 @@ export class WordApplyService {
     @InjectRepository(DictionaryEntity)
     private readonly dictRepo: Repository<DictionaryEntity>,
     private readonly dictionaryService: DictionaryService,
+    private readonly sensitiveWordService: SensitiveWordService,
     @Inject(REDIS_TOKEN) private readonly redis: Redis,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
@@ -62,7 +62,8 @@ export class WordApplyService {
   }
 
   private assertSafeWord(word: string): void {
-    if (BLOCKED_WORDS.has(word) || [...BLOCKED_WORDS].some((blocked) => word.includes(blocked))) {
+    // 敏感词以数据库为唯一真源（迭代9-1 F2 / 运营管理端 §8.2）
+    if (this.sensitiveWordService.containsBlocked(word)) {
       throw new BadRequestException('WORD_BLOCKED')
     }
   }
@@ -141,6 +142,7 @@ export class WordApplyService {
     let source = 'manual'
     let gridSeed: string | null = null
     let cellsJson: Array<{ row: number; col: number }> | null = null
+    let gridSnapshot: string[][] | null = null
     if (matchSessionId) {
       const session = await this.redis.hgetall(`match_session:${matchSessionId}`)
       if (!session || !session.grid) {
@@ -195,6 +197,8 @@ export class WordApplyService {
       source = 'game'
       gridSeed = session.gridUuid ?? null
       cellsJson = path
+      // 审核端证据：match_session 过期后仍能还原网格（运营管理端 §5.4）
+      gridSnapshot = grid
     }
 
     // Redis 原子日限，避免多实例并发绕过 users/word_applies 的 count 检查。
@@ -224,6 +228,7 @@ export class WordApplyService {
           matchSessionId: matchSessionId ?? null,
           cells: cellsJson,
           gridSeed,
+          gridSnapshot,
         })
         await repo.save(entity)
         const supporters = await this.countSupporters(word, repo)

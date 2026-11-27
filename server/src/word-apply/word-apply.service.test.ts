@@ -4,6 +4,7 @@ import { WordApplyService } from './word-apply.service'
 import type { WordApplyEntity } from './word-apply.entity'
 import type { DictionaryEntity } from '../dictionary/dictionary.entity'
 import type { DictionaryService } from '../dictionary/dictionary.service'
+import type { SensitiveWordService } from '../sensitive-word/sensitive-word.service'
 
 function makeService(): {
   service: WordApplyService
@@ -42,6 +43,9 @@ function makeService(): {
     findByWord: jest.fn((word: string) => null),
     refresh: jest.fn(async () => undefined),
   } as unknown as DictionaryService
+  const sensitiveWordService = {
+    containsBlocked: jest.fn((word: string) => word.includes('加微信')),
+  } as unknown as SensitiveWordService
   const redis = {
     hgetall: jest.fn(async () => ({})),
     incr: jest.fn(async (key: string) => {
@@ -63,7 +67,14 @@ function makeService(): {
   const dataSource = {
     transaction: jest.fn(async (callback: (value: EntityManager) => Promise<unknown>) => callback(manager)),
   } as unknown as DataSource
-  const service = new WordApplyService(applyRepo, dictRepo, dictionaryService, redis, dataSource)
+  const service = new WordApplyService(
+    applyRepo,
+    dictRepo,
+    dictionaryService,
+    sensitiveWordService,
+    redis,
+    dataSource,
+  )
   return { service, rows, dictionaryRows, redisValues }
 }
 

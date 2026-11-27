@@ -12,6 +12,9 @@ async function bootstrap() {
   if (config.app.isProduction && !config.jwtSecret) {
     throw new Error('生产环境必须设置 JWT_SECRET')
   }
+  if (config.app.isProduction && !config.admin.jwtSecret) {
+    throw new Error('生产环境必须设置 ADMIN_JWT_SECRET')
+  }
   const app = await NestFactory.create<NestExpressApplication>(AppModule)
   // 线上通常经 Nginx/网关反代，信任一层代理以取得客户端 IP。
   app.set('trust proxy', config.app.trustProxy)

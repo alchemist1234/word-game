@@ -41,6 +41,10 @@ import { WordApplyEntity } from './word-apply/word-apply.entity'
 import { GameSettlementEntity } from './game/game-settlement.entity'
 import { OutboxEventEntity } from './outbox/outbox-event.entity'
 import { SeasonSettlementEntity } from './rank/season-settlement.entity'
+import { AdminUserEntity } from './admin/user/admin-user.entity'
+import { AdminAuditEntity } from './admin/audit/admin-audit.entity'
+import { SensitiveWordEntity } from './sensitive-word/sensitive-word.entity'
+import { AdminModule } from './admin/admin.module'
 import { OutboxModule } from './outbox/outbox.module'
 import { HealthModule } from './health/health.module'
 import { RateLimitGuard } from './common/rate-limit.guard'
@@ -75,6 +79,9 @@ import { RateLimitGuard } from './common/rate-limit.guard'
         GameSettlementEntity,
         OutboxEventEntity,
         SeasonSettlementEntity,
+        AdminUserEntity,
+        AdminAuditEntity,
+        SensitiveWordEntity,
       ],
       synchronize: config.db.synchronize,
       migrations: [join(__dirname, 'migrations', '*.{ts,js}')],
@@ -100,6 +107,7 @@ import { RateLimitGuard } from './common/rate-limit.guard'
     WordApplyModule,
     OutboxModule,
     HealthModule,
+    AdminModule,
   ],
   providers: [
     {

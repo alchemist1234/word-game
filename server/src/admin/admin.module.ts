@@ -1,0 +1,22 @@
+import { Module } from '@nestjs/common'
+import { AdminAuthModule } from './auth/admin-auth.module'
+import { AdminUserModule } from './user/admin-user.module'
+import { AdminWordApplyModule } from './word-apply/admin-word-apply.module'
+import { AdminDictionaryModule } from './dictionary/admin-dictionary.module'
+import { AdminSensitiveWordModule } from './sensitive-word/admin-sensitive-word.module'
+import { AdminDashboardModule } from './dashboard/admin-dashboard.module'
+import { AdminAuditModule } from './audit/admin-audit.module'
+
+/** 运营管理端 P0 总模块（前缀 /api/admin） */
+@Module({
+  imports: [
+    AdminAuthModule,
+    AdminUserModule,
+    AdminWordApplyModule,
+    AdminDictionaryModule,
+    AdminSensitiveWordModule,
+    AdminDashboardModule,
+    AdminAuditModule,
+  ],
+})
+export class AdminModule {}

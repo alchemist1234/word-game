@@ -18,6 +18,9 @@ import { UserProgressEntity } from '../user/user-progress.entity'
 import { UserEntity } from '../user/user.entity'
 import { WordApplyEntity } from '../word-apply/word-apply.entity'
 import { SeasonSettlementEntity } from '../rank/season-settlement.entity'
+import { AdminUserEntity } from '../admin/user/admin-user.entity'
+import { AdminAuditEntity } from '../admin/audit/admin-audit.entity'
+import { SensitiveWordEntity } from '../sensitive-word/sensitive-word.entity'
 
 export const entities = [
   DictionaryEntity,
@@ -40,4 +43,7 @@ export const entities = [
   GameSettlementEntity,
   OutboxEventEntity,
   SeasonSettlementEntity,
+  AdminUserEntity,
+  AdminAuditEntity,
+  SensitiveWordEntity,
 ]

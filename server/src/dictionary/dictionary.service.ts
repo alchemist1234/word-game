@@ -39,6 +39,11 @@ export class DictionaryService implements OnModuleInit {
     await this.reload()
   }
 
+  /** 当前内存词库条目数（管理端缓存重建回执） */
+  wordCount(): number {
+    return this.words.length
+  }
+
   private async reload(): Promise<void> {
     const entities = await this.repo.find()
     const trie = new Trie()

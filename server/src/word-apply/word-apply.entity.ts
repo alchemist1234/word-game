@@ -16,6 +16,8 @@ import {
 @Index('idx_wordapply_user', ['userId'])
 @Index('idx_wordapply_word_user', ['word', 'userId'], { unique: true })
 @Index('idx_wordapply_user_created_p1', ['userId', 'createdAt'])
+@Index('idx_wordapply_status_created', ['status', 'createdAt'])
+@Index('idx_wordapply_word_created', ['word', 'createdAt'])
 export class WordApplyEntity {
   @PrimaryGeneratedColumn()
   id!: number
@@ -40,6 +42,19 @@ export class WordApplyEntity {
 
   @Column({ type: 'varchar', length: 64, nullable: true, name: 'grid_seed' })
   gridSeed!: string | null
+
+  @Column({ type: 'bigint', name: 'reviewed_by', nullable: true })
+  reviewedBy!: number | null
+
+  @Column({ type: 'timestamptz', name: 'reviewed_at', nullable: true })
+  reviewedAt!: Date | null
+
+  @Column({ type: 'varchar', length: 255, name: 'review_note', nullable: true })
+  reviewNote!: string | null
+
+  /** 申请时的网格快照（旧数据为空，详情降级展示路径） */
+  @Column({ type: 'jsonb', name: 'grid_snapshot', nullable: true })
+  gridSnapshot!: string[][] | null
 
   @CreateDateColumn({ name: 'created_at' })
   createdAt!: Date

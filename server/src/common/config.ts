@@ -28,6 +28,18 @@ function positiveInt(value: string | undefined, fallback: number): number {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback
 }
 
+/** 支持 2h / 30m / 7200 形式的时长配置 */
+function durationSeconds(value: string | undefined, fallback: number): number {
+  if (!value) return fallback
+  const matched = /^(\d+)\s*([smhd])?$/i.exec(value.trim())
+  if (!matched) return fallback
+  const amount = Number.parseInt(matched[1], 10)
+  const unit = (matched[2] ?? 's').toLowerCase()
+  const multiplier = unit === 's' ? 1 : unit === 'm' ? 60 : unit === 'h' ? 3600 : 86400
+  const seconds = amount * multiplier
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : fallback
+}
+
 export const config = {
   app: {
     nodeEnv,
@@ -41,6 +53,23 @@ export const config = {
         : positiveInt(process.env.TRUST_PROXY, 1),
   },
   jwtSecret: process.env.JWT_SECRET || (isProduction ? '' : 'wordgame-dev-secret-iterate4'),
+  admin: {
+    // 管理端独立密钥：与玩家 JWT 完全隔离（运营管理端技术设计 §5.2）
+    jwtSecret:
+      process.env.ADMIN_JWT_SECRET ||
+      (isProduction ? '' : 'wordgame-admin-dev-secret-p0'),
+    tokenTtlSeconds: durationSeconds(process.env.ADMIN_TOKEN_TTL, 2 * 3600),
+    allowedOrigins: process.env.ADMIN_ALLOWED_ORIGINS || '',
+    // 仅首次初始化使用；创建成功后可移除
+    bootstrapUsername: process.env.ADMIN_BOOTSTRAP_USERNAME || '',
+    bootstrapPassword: process.env.ADMIN_BOOTSTRAP_PASSWORD || '',
+    login: {
+      windowSec: positiveInt(process.env.ADMIN_LOGIN_WINDOW_SEC, 60),
+      maxPerWindow: positiveInt(process.env.ADMIN_LOGIN_MAX_PER_WINDOW, 5),
+      maxFailures: positiveInt(process.env.ADMIN_LOGIN_MAX_FAILURES, 5),
+      lockSec: positiveInt(process.env.ADMIN_LOGIN_LOCK_SEC, 15 * 60),
+    },
+  },
   db: {
     type: 'postgres' as const,
     host: process.env.DB_HOST || 'localhost',
