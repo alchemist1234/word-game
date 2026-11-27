@@ -33,6 +33,10 @@ const SESSION_TTL = 600
 const COMBO_WINDOW_MS = 10000
 const MAX_COMBO = 10
 const QUEUE_LOCK_TTL_SECONDS = 10
+const QUEUE_ENTRY_TTL_SECONDS = 150
+const QUEUE_STALE_MS = 120000
+const QUEUE_CONNECT_GRACE_MS = 5000
+const WS_OPEN = 1
 type MatchMode = 'casual' | 'ranked'
 
 const RELEASE_QUEUE_LOCK_SCRIPT = `
@@ -48,16 +52,29 @@ if redis.call('EXISTS', KEYS[2]) == 1 then
 end
 redis.call('RPUSH', KEYS[1], ARGV[1])
 redis.call('HSET', KEYS[2], 'tier', ARGV[2], 'enqueuedAt', ARGV[3], 'mode', ARGV[4])
+redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))
 return 1
 `
 
 const CLAIM_QUEUE_META_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  return 0
+end
 local token = redis.call('HGET', KEYS[1], 'claimToken')
 local claimedAt = tonumber(redis.call('HGET', KEYS[1], 'claimedAt'))
 if token and claimedAt and tonumber(ARGV[2]) - claimedAt < tonumber(ARGV[3]) then
   return 0
 end
 redis.call('HSET', KEYS[1], 'claimToken', ARGV[1], 'claimedAt', ARGV[2])
+return 1
+`
+
+const CANCEL_QUEUE_SCRIPT = `
+if redis.call('HGET', KEYS[2], 'claimToken') then
+  return 0
+end
+redis.call('LREM', KEYS[1], 0, ARGV[1])
+redis.call('DEL', KEYS[2])
 return 1
 `
 
@@ -116,7 +133,7 @@ export class MatchService implements OnModuleDestroy {
   broadcastToUser(userId: number, event: string, data: unknown): void {
     if (userId < 0) return
     const client = this.userClients.get(userId)
-    if (client && client.readyState === 1) client.send(JSON.stringify({ event, data }))
+    if (client && client.readyState === WS_OPEN) client.send(JSON.stringify({ event, data }))
   }
 
   constructor(
@@ -207,6 +224,7 @@ export class MatchService implements OnModuleDestroy {
         tier.toString(),
         Date.now().toString(),
         mode,
+        QUEUE_ENTRY_TTL_SECONDS.toString(),
       )
       await this.tryPairQueue4p(tier, mode)
     } else {
@@ -221,6 +239,7 @@ export class MatchService implements OnModuleDestroy {
         tier.toString(),
         Date.now().toString(),
         mode,
+        QUEUE_ENTRY_TTL_SECONDS.toString(),
       )
       await this.tryPairQueue(tier, mode)
     }
@@ -243,10 +262,12 @@ export class MatchService implements OnModuleDestroy {
       const meta = await this.redis.hgetall(`match_queue_4p_meta:${userId}`)
       if (meta.tier) {
         const elapsed = Date.now() - parseInt(meta.enqueuedAt || '0', 10)
-        // 4p no longer returns timeout; AI fills, so keep queued until matched
-        if (elapsed > QUEUE_TIMEOUT_MS * 2) {
-          // fallback to timeout if still queued very long (grid pool exhausted)
-          // but normally AI will have filled
+        if (elapsed > QUEUE_STALE_MS) {
+          const cancelled = await this.cancelQueue4p(userId)
+          if (cancelled.cancelled) {
+            return { status: 'timeout', elapsedSec: Math.floor(elapsed / 1000) }
+          }
+          return { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
         }
         return { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
       }
@@ -254,8 +275,13 @@ export class MatchService implements OnModuleDestroy {
       const meta = await this.redis.hgetall(`match_queue_meta:${userId}`)
       if (meta.tier) {
         const elapsed = Date.now() - parseInt(meta.enqueuedAt || '0', 10)
-        // 8a: no longer timeout for 1v1; AI will take over, but keep queued feedback until matched
-        // to preserve H5 UX, we still report queued until AI match created (scan will create)
+        if (elapsed > QUEUE_STALE_MS) {
+          const cancelled = await this.cancelQueue(userId)
+          if (cancelled.cancelled) {
+            return { status: 'timeout', elapsedSec: Math.floor(elapsed / 1000) }
+          }
+          return { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
+        }
         return { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
       }
     }
@@ -299,23 +325,33 @@ export class MatchService implements OnModuleDestroy {
 
   async cancelQueue(userId: number): Promise<{ cancelled: boolean }> {
     const meta = await this.redis.hgetall(`match_queue_meta:${userId}`)
-    if (meta.tier) {
-      const mode = this.normalizeMode(meta.mode)
-      await this.redis.lrem(`match_queue:${mode}:${meta.tier}`, 0, userId.toString())
-      await this.redis.del(`match_queue_meta:${userId}`)
-      return { cancelled: true }
-    }
-    return { cancelled: false }
+    if (!meta.tier) return { cancelled: false }
+    const mode = this.normalizeMode(meta.mode)
+    const result = Number(
+      await this.redis.eval(
+        CANCEL_QUEUE_SCRIPT,
+        2,
+        `match_queue:${mode}:${meta.tier}`,
+        `match_queue_meta:${userId}`,
+        userId.toString(),
+      ),
+    )
+    return { cancelled: result === 1 }
   }
   async cancelQueue4p(userId: number): Promise<{ cancelled: boolean }> {
     const meta = await this.redis.hgetall(`match_queue_4p_meta:${userId}`)
-    if (meta.tier) {
-      const mode = this.normalizeMode(meta.mode)
-      await this.redis.lrem(`match_queue_4p:${mode}:${meta.tier}`, 0, userId.toString())
-      await this.redis.del(`match_queue_4p_meta:${userId}`)
-      return { cancelled: true }
-    }
-    return { cancelled: false }
+    if (!meta.tier) return { cancelled: false }
+    const mode = this.normalizeMode(meta.mode)
+    const result = Number(
+      await this.redis.eval(
+        CANCEL_QUEUE_SCRIPT,
+        2,
+        `match_queue_4p:${mode}:${meta.tier}`,
+        `match_queue_4p_meta:${userId}`,
+        userId.toString(),
+      ),
+    )
+    return { cancelled: result === 1 }
   }
 
   async abandon(userId: number): Promise<void> {
@@ -367,12 +403,32 @@ export class MatchService implements OnModuleDestroy {
           await this.redis.lrem(key, 0, idStr)
           continue
         }
+        const elapsed = Date.now() - Number.parseInt(meta.enqueuedAt || '0', 10)
+        if (elapsed > QUEUE_STALE_MS) {
+          await this.redis.lrem(key, 0, idStr)
+          await this.redis.del(metaKey)
+          continue
+        }
+        if (!this.isUserConnected(uid) && elapsed > QUEUE_CONNECT_GRACE_MS) {
+          await this.redis.lrem(key, 0, idStr)
+          await this.redis.del(metaKey)
+          continue
+        }
+        if (!this.isUserConnected(uid)) continue
         const token = uuidv4()
         if (!(await this.claimQueueUser(metaKey, token))) continue
         picked.push({ uid, idStr, token })
       }
       if (picked.length >= 2) {
         const [a, b] = picked
+        if (
+          !this.isUserConnected(a.uid) ||
+          !this.isUserConnected(b.uid)
+        ) {
+          await this.releaseQueueUser(`${metaPrefix}${a.uid}`, a.token)
+          await this.releaseQueueUser(`${metaPrefix}${b.uid}`, b.token)
+          return
+        }
         try {
           await this.setupMatch(a.uid, b.uid, mode)
           await this.redis.lrem(key, 0, a.idStr)
@@ -391,6 +447,11 @@ export class MatchService implements OnModuleDestroy {
         const meta = await this.redis.hgetall(metaKey)
         const elapsed = Date.now() - Number.parseInt(meta.enqueuedAt || '0', 10)
         if (elapsed > QUEUE_TIMEOUT_MS) {
+          if (!this.isUserConnected(entry.uid)) {
+            await this.redis.lrem(key, 0, entry.idStr)
+            await this.redis.del(metaKey)
+            return
+          }
           try {
             await this.setupMatchWithAi(entry.uid, mode)
             await this.redis.lrem(key, 0, entry.idStr)
@@ -432,12 +493,30 @@ export class MatchService implements OnModuleDestroy {
           await this.redis.lrem(key, 0, idStr)
           continue
         }
+        const elapsed = Date.now() - Number.parseInt(meta.enqueuedAt || '0', 10)
+        if (elapsed > QUEUE_STALE_MS) {
+          await this.redis.lrem(key, 0, idStr)
+          await this.redis.del(metaKey)
+          continue
+        }
+        if (!this.isUserConnected(uid) && elapsed > QUEUE_CONNECT_GRACE_MS) {
+          await this.redis.lrem(key, 0, idStr)
+          await this.redis.del(metaKey)
+          continue
+        }
+        if (!this.isUserConnected(uid)) continue
         const token = uuidv4()
         if (!(await this.claimQueueUser(metaKey, token))) continue
         picked.push({ uid, idStr, token })
       }
       if (picked.length >= 4) {
         const userIds = picked.map((entry) => entry.uid)
+        if (!userIds.every((uid) => this.isUserConnected(uid))) {
+          for (const entry of picked) {
+            await this.releaseQueueUser(`${metaPrefix}${entry.uid}`, entry.token)
+          }
+          return
+        }
         try {
           await this.setupMatch4p(userIds, undefined, mode)
           for (const entry of picked) await this.redis.lrem(key, 0, entry.idStr)
@@ -460,6 +539,12 @@ export class MatchService implements OnModuleDestroy {
         return
       }
       const userIds = picked.map((entry) => entry.uid)
+      if (!userIds.every((uid) => this.isUserConnected(uid))) {
+        for (const entry of picked) {
+          await this.releaseQueueUser(`${metaPrefix}${entry.uid}`, entry.token)
+        }
+        return
+      }
       const avgTier = await this.avgTier(userIds)
       const aiLevel = this.aiService.levelForAvgTier(avgTier)
       const aiIds: number[] = []
@@ -483,6 +568,13 @@ export class MatchService implements OnModuleDestroy {
     }
   }
 
+  private isUserConnected(userId: number): boolean {
+    // AI 玩家没有真实连接，但由房间内部驱动，视为在线。
+    if (userId < 0) return true
+    const client = this.userClients.get(userId)
+    return !!client && client.readyState === WS_OPEN
+  }
+
   private async avgTier(userIds: number[]): Promise<number> {
     let sum = 0
     for (const uid of userIds) {
@@ -496,12 +588,22 @@ export class MatchService implements OnModuleDestroy {
   // ===== 对局生命周期 =====
 
   private async setupMatch(userIdA: number, userIdB: number, mode: MatchMode): Promise<void> {
+    if (!this.isUserConnected(userIdA) || !this.isUserConnected(userIdB)) {
+      throw new Error('player offline before match setup')
+    }
     const gridEntity = await this.gridPoolService.acquire('standard')
     if (!gridEntity) throw new NotFoundException('暂无可用网格')
     const matchId = uuidv4()
     const sessionA = await this.gameService.createSessionFromGrid(gridEntity, userIdA, MATCH_DURATION, matchId)
     const sessionB = await this.gameService.createSessionFromGrid(gridEntity, userIdB, MATCH_DURATION, matchId)
     await this.matchRepo.save(this.matchRepo.create({ id: matchId, type: 'pvp_1v1', mode, gridSeed: sessionA.gridSeed, grid: gridEntity.grid, targetWords: gridEntity.targetWords, status: 'ongoing', winnerId: null, endedAt: null }))
+    if (!this.isUserConnected(userIdA) || !this.isUserConnected(userIdB)) {
+      await this.matchRepo.update(
+        { id: matchId },
+        { status: 'error', endedAt: new Date() },
+      )
+      throw new Error('player disconnected before match room creation')
+    }
     await this.redis.hset(`match_session:${sessionA.matchSessionId}`, { pvpType: 'pvp_1v1', matchMode: mode })
     await this.redis.hset(`match_session:${sessionB.matchSessionId}`, { pvpType: 'pvp_1v1', matchMode: mode })
     const room: MatchRoom = {
@@ -522,6 +624,9 @@ export class MatchService implements OnModuleDestroy {
   }
 
   private async setupMatchWithAi(userId: number, mode: MatchMode): Promise<void> {
+    if (!this.isUserConnected(userId)) {
+      throw new Error('player offline before AI match setup')
+    }
     const user = await this.userRepo.findOne({ where: { id: userId } })
     const tier = user?.rankTier ?? 1
     const aiLevel = this.aiService.levelForAvgTier(tier)
@@ -534,6 +639,13 @@ export class MatchService implements OnModuleDestroy {
     await this.redis.hset(`match_session:${sessionHuman.matchSessionId}`, { pvpType: 'pvp_1v1', matchMode: mode })
     await this.redis.hset(`match_session:${sessionAi.matchSessionId}`, { isAi: '1', aiLevel, pvpType: 'pvp_1v1', matchMode: mode })
     await this.matchRepo.save(this.matchRepo.create({ id: matchId, type: 'pvp_1v1', mode, gridSeed: sessionHuman.gridSeed, grid: gridEntity.grid, targetWords: gridEntity.targetWords, status: 'ongoing', winnerId: null, endedAt: null }))
+    if (!this.isUserConnected(userId)) {
+      await this.matchRepo.update(
+        { id: matchId },
+        { status: 'error', endedAt: new Date() },
+      )
+      throw new Error('player disconnected before AI match room creation')
+    }
     const potentialWithRarity = JSON.parse(await this.redis.hget(`match_session:${sessionHuman.matchSessionId}`, 'potentialWordsWithRarity') ?? '[]') as Array<{ word: string; rarity: string; length: number }>
     const pool = this.aiService.buildCandidatePool(potentialWithRarity, aiLevel)
     const room: MatchRoom = {
@@ -552,6 +664,9 @@ export class MatchService implements OnModuleDestroy {
   }
 
   private async setupMatch4p(userIds: number[], aiLevelMap?: Map<number, string>, mode: MatchMode = 'casual'): Promise<void> {
+    if (!userIds.every((uid) => this.isUserConnected(uid))) {
+      throw new Error('player offline before 4p match setup')
+    }
     const gridEntity = await this.gridPoolService.acquire('standard')
     if (!gridEntity) throw new NotFoundException('暂无可用网格')
     const matchId = uuidv4()
@@ -567,6 +682,13 @@ export class MatchService implements OnModuleDestroy {
       sessions.push({ userId: uid, sid: s.matchSessionId })
     }
     await this.matchRepo.save(this.matchRepo.create({ id: matchId, type: 'pvp_4p', mode, gridSeed: gridEntity.id, grid: gridEntity.grid, targetWords: gridEntity.targetWords, status: 'ongoing', winnerId: null, endedAt: null }))
+    if (!userIds.every((uid) => this.isUserConnected(uid))) {
+      await this.matchRepo.update(
+        { id: matchId },
+        { status: 'error', endedAt: new Date() },
+      )
+      throw new Error('player disconnected before 4p match room creation')
+    }
     const players = new Map<number, RoomPlayer>()
     const lastScores = new Map<number, number>()
     const aiPools = new Map<number, Array<{ word: string; rarity: string; length: number; score: number }>>()
@@ -1000,7 +1122,24 @@ export class MatchService implements OnModuleDestroy {
 
   handleDisconnect(userId: number): void {
     const matchId = this.playerMatch.get(userId)
-    if (!matchId) return
+    if (!matchId) {
+      // 给短暂断线重连留宽限；仍未回来再清理排队，避免弱网抖动丢队列。
+      const timer = setTimeout(() => {
+        if (this.isUserConnected(userId) || this.playerMatch.has(userId)) return
+        void this.cancelQueue(userId).catch((error: unknown) => {
+          this.logger.error(
+            `cancelQueue failed for user ${userId}: ${(error as Error).message}`,
+          )
+        })
+        void this.cancelQueue4p(userId).catch((error: unknown) => {
+          this.logger.error(
+            `cancelQueue4p failed for user ${userId}: ${(error as Error).message}`,
+          )
+        })
+      }, QUEUE_CONNECT_GRACE_MS)
+      timer.unref()
+      return
+    }
     const room = this.rooms.get(matchId)
     if (!room || room.status === 'finished') return
     const player = room.players.get(userId)
