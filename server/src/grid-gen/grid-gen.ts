@@ -115,14 +115,28 @@ function fillEmpty(grid: (string | null)[][]): void {
   }
 }
 
+/** 从数组随机取不重复的 count 个元素，避免每轮复制/洗牌 2 万词。 */
+function sample<T>(items: readonly T[], count: number): T[] {
+  if (count <= 0 || items.length === 0) return []
+  const target = Math.min(count, items.length)
+  const picked = new Set<number>()
+  while (picked.size < target) {
+    picked.add(Math.floor(Math.random() * items.length))
+  }
+  return [...picked].map((index) => items[index])
+}
+
 /** 按难度选候选词：idiomRatio 控制成语占比 */
-function pickCandidates(dictionary: DictWord[], count: number, idiomRatio: number): DictWord[] {
-  const short = dictionary.filter((w) => w.length <= 3)
-  const idioms = dictionary.filter((w) => w.length === 4)
+function pickCandidates(
+  short: readonly DictWord[],
+  idioms: readonly DictWord[],
+  count: number,
+  idiomRatio: number,
+): DictWord[] {
   const idiomCount = Math.max(1, Math.round(count * idiomRatio))
   const picked: DictWord[] = []
-  picked.push(...shuffle(short).slice(0, Math.max(0, count - idiomCount)))
-  picked.push(...shuffle(idioms).slice(0, idiomCount))
+  picked.push(...sample(short, Math.max(0, count - idiomCount)))
+  picked.push(...sample(idioms, idiomCount))
   return shuffle(picked)
 }
 
@@ -135,12 +149,13 @@ function tryGenerateOnce(
   minTarget: number,
   candidateCount: number,
   idiomRatio: number,
-  dictionary: DictWord[],
+  short: readonly DictWord[],
+  idioms: readonly DictWord[],
   trie: Trie,
 ): GeneratedGrid | null {
   const grid = makeEmpty(size)
   const placed: string[] = []
-  const candidates = pickCandidates(dictionary, candidateCount, idiomRatio)
+  const candidates = pickCandidates(short, idioms, candidateCount, idiomRatio)
 
   for (const w of candidates) {
     if (placed.length >= candidateCount) break
@@ -195,13 +210,16 @@ export function generateGrid(
   let bestDist = Infinity
 
   const rounds = difficulty === 'hard' ? Math.max(maxRounds, 40) : maxRounds
+  const short = dictionary.filter((w) => w.length <= 3)
+  const idioms = dictionary.filter((w) => w.length === 4)
   for (let round = 0; round < rounds; round++) {
     const g = tryGenerateOnce(
       size,
       minTarget,
       candidateCount,
       idiomRatio,
-      dictionary,
+      short,
+      idioms,
       trie,
     )
     if (!g) continue
@@ -223,7 +241,8 @@ export function generateGrid(
     Math.max(1, minTarget - 1),
     candidateCount + 4,
     idiomRatio,
-    dictionary,
+    short,
+    idioms,
     trie,
   )
   if (relaxed) return relaxed
