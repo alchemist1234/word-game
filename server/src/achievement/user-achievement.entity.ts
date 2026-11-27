@@ -20,7 +20,4 @@ export class UserAchievementEntity {
 
   @CreateDateColumn({ name: 'unlocked_at' })
   unlockedAt!: Date
-
-  @Column({ type: 'boolean', default: false })
-  claimed!: boolean
 }

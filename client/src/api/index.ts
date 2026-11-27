@@ -479,16 +479,10 @@ export interface AchievementItem {
   name: string
   desc: string
   unlocked: boolean
-  claimed: boolean
   unlockedAt?: string
 }
 export async function fetchAchievements(): Promise<{ list: AchievementItem[] }> {
   const res = await request('/achievements')
   if (!res.ok) throw new Error('获取成就失败')
-  return res.json()
-}
-export async function claimAchievement(achievementId: string): Promise<{ ok: boolean }> {
-  const res = await request('/achievements/claim', { method: 'POST', body: JSON.stringify({ achievementId }) })
-  if (!res.ok) throw new Error('领取失败')
   return res.json()
 }

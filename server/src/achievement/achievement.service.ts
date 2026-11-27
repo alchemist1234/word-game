@@ -38,7 +38,6 @@ export class AchievementService {
     desc: string
     trigger: string
     unlocked: boolean
-    claimed: boolean
     progress: number
     unlockedAt?: Date
   }>> {
@@ -60,7 +59,6 @@ export class AchievementService {
         desc: a.desc,
         trigger: a.trigger,
         unlocked: !!r,
-        claimed: r?.claimed ?? false,
         progress: Math.round(progress * 100) / 100,
         unlockedAt: r?.unlockedAt,
       }
@@ -120,7 +118,6 @@ export class AchievementService {
             const entity = manager.create(UserAchievementEntity, {
               userId,
               achievementId: ach.id,
-              claimed: true,
             })
             await manager.save(entity)
             if (ach.reward.coins) {
@@ -147,32 +144,4 @@ export class AchievementService {
     }
   }
 
-  async claim(userId: number, achievementId: string): Promise<{ ok: boolean }> {
-    await this.dataSource.transaction(async (manager) => {
-      const row = await manager.findOne(UserAchievementEntity, {
-        where: { userId, achievementId },
-      })
-      if (!row) throw new Error('成就未解锁')
-      if (row.claimed) return
-      const claimed = await manager.update(
-        UserAchievementEntity,
-        { userId, achievementId, claimed: false },
-        { claimed: true },
-      )
-      if (claimed.affected === 0) return
-      const cfg = ACHIEVEMENTS.find((a) => a.id === achievementId)
-      if (cfg?.reward.coins) {
-        await manager.increment(UserEntity, { id: userId }, 'coins', cfg.reward.coins)
-      }
-      if (cfg?.reward.diamonds) {
-        await manager.increment(
-          UserEntity,
-          { id: userId },
-          'diamonds',
-          cfg.reward.diamonds,
-        )
-      }
-    })
-    return { ok: true }
-  }
 }

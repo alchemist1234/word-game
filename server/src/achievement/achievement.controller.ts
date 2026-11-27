@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Req, UseGuards } from '@nestjs/common'
+import { Controller, Get, Req, UseGuards } from '@nestjs/common'
 import { JwtAuthGuard } from '../auth/jwt.guard'
 import { AchievementService } from './achievement.service'
 
@@ -12,8 +12,4 @@ export class AchievementController {
     return this.service.list(req.user.userId).then((list) => ({ list }))
   }
 
-  @Post('claim')
-  claim(@Body() body: { achievementId: string }, @Req() req: { user: { userId: number } }) {
-    return this.service.claim(req.user.userId, body.achievementId)
-  }
 }
