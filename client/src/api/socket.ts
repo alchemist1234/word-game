@@ -14,6 +14,7 @@ let socketTask: UniApp.SocketTask | null = null
 let messageHandler: ((msg: WsMessage) => void) | null = null
 let statusHandler: ((connected: boolean) => void) | null = null
 let reconnectAttempts = 0
+let connectionSeq = 0
 let heartbeatTimer: ReturnType<typeof setInterval> | null = null
 let shouldReconnect = true
 
@@ -29,23 +30,32 @@ function buildWsUrl(token: string): string {
 }
 
 function doConnect(token: string): void {
+  const seq = ++connectionSeq
   const url = buildWsUrl(token)
-  socketTask = uni.connectSocket({
+  const task = uni.connectSocket({
     url,
     complete: () => {},
   })
+  socketTask = task
 
-  socketTask.onOpen(() => {
+  task.onOpen(() => {
+    if (seq !== connectionSeq) {
+      // 过期连接：主动关闭，避免 CONNECTING 时 close 未生效留下僵尸连接。
+      task.close({})
+      return
+    }
     console.log('[WS] connected')
     reconnectAttempts = 0
     statusHandler?.(true)
     // 心跳：每 30s 发 ping
+    if (heartbeatTimer) clearInterval(heartbeatTimer)
     heartbeatTimer = setInterval(() => {
       sendWs('ping', null)
     }, 30000)
   })
 
-  socketTask.onMessage((res: { data: string | ArrayBuffer }) => {
+  task.onMessage((res: { data: string | ArrayBuffer }) => {
+    if (seq !== connectionSeq) return
     try {
       const data =
         typeof res.data === 'string'
@@ -58,7 +68,8 @@ function doConnect(token: string): void {
     }
   })
 
-  socketTask.onClose(() => {
+  task.onClose(() => {
+    if (seq !== connectionSeq) return
     console.log('[WS] closed')
     statusHandler?.(false)
     if (heartbeatTimer) {
@@ -71,13 +82,15 @@ function doConnect(token: string): void {
       const delay = 1000 * Math.pow(2, reconnectAttempts)
       reconnectAttempts++
       setTimeout(() => {
+        if (seq !== connectionSeq || !shouldReconnect) return
         const token = getToken()
         if (token) doConnect(token)
       }, delay)
     }
   })
 
-  socketTask.onError((err: unknown) => {
+  task.onError((err: unknown) => {
+    if (seq !== connectionSeq) return
     console.error('[WS] error', err)
   })
 }
@@ -115,7 +128,9 @@ export function sendWs(event: string, data: unknown): void {
 
 /** 断开连接（退出登录时调用） */
 export function disconnectSocket(): void {
+  connectionSeq++
   shouldReconnect = false
+  reconnectAttempts = 0
   if (heartbeatTimer) {
     clearInterval(heartbeatTimer)
     heartbeatTimer = null
@@ -124,6 +139,7 @@ export function disconnectSocket(): void {
     socketTask.close({})
     socketTask = null
   }
+  statusHandler?.(false)
 }
 
 /** 检查 WebSocket 是否已连接 */
