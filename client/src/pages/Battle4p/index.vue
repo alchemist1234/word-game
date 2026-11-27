@@ -193,7 +193,7 @@ onUnmounted(() => {
 
     <view v-else-if="phase === 'playing'" class="playing">
       <view class="score-board-4p">
-        <view v-for="p in players" :key="p.userId" class="side-4p" :class="{ mine: p.userId === store.mySid as unknown as number || p.nickname.includes('我') }">
+        <view v-for="p in players" :key="p.userId" class="side-4p" :class="{ mine: p.isMe }">
           <text class="side-name-4p">{{ p.nickname }}<text v-if="p.isAi"> (AI)</text></text>
           <text class="side-score-4p">{{ p.score }}</text>
           <text class="side-rank-4p">#{{ p.rank || '-' }}</text>
@@ -225,7 +225,7 @@ onUnmounted(() => {
       <text class="result-title" :class="end.won ? 'win' : 'lose'">{{ end.won ? '胜利！' : `第 ${end.myRank} 名` }}</text>
       <view class="result-scores">
         <view v-for="r in end.ranks" :key="r.userId" class="result-side">
-          <text class="result-name">{{ r.userId < 0 ? `AI` : `玩家${r.userId}` }} #{{ r.rank }}</text>
+          <text class="result-name">{{ r.nickname ?? (r.userId < 0 ? 'AI' : `玩家${r.userId}`) }} #{{ r.rank }}</text>
           <text class="result-score">{{ r.score }}分</text>
         </view>
       </view>
@@ -251,6 +251,7 @@ onUnmounted(() => {
 .countdown-opp{font-size:30rpx;color:#8a7a6a}
 .playing{flex:1;display:flex;flex-direction:column;padding:24rpx 32rpx}
 .score-board-4p{display:flex;flex-direction:row;flex-wrap:wrap;gap:12rpx;background:#fff;border-radius:16rpx;border:2rpx solid #d4c8b8;padding:16rpx}
+.side-4p.mine{border:2rpx solid #d94a4a;background:#fff3e0}
 .side-4p{flex:1 1 22%;display:flex;flex-direction:column;align-items:center;background:#faf6ef;border-radius:8rpx;padding:8rpx}
 .side-name-4p{font-size:22rpx;color:#8a7a6a}
 .side-score-4p{font-size:32rpx;font-weight:bold;color:#3a2e2e}

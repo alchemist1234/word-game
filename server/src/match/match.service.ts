@@ -7,7 +7,7 @@ import {
 } from '@nestjs/common'
 import { Interval } from '@nestjs/schedule'
 import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { In, Repository } from 'typeorm'
 import type { WebSocket } from 'ws'
 import Redis from 'ioredis'
 import { v4 as uuidv4 } from 'uuid'
@@ -86,12 +86,23 @@ end
 return 0
 `
 
+export interface Battle4pPlayerPayload {
+  userId: number
+  nickname: string
+  rankTier: number
+  isAi: boolean
+  isMe: boolean
+  aiLevel?: string
+}
+
 interface RoomPlayer {
   sid: string
   clientConnected: boolean
   disconnectTimer?: NodeJS.Timeout
   isAi: boolean
   aiLevel?: string
+  nickname?: string
+  rankTier?: number
 }
 
 interface MatchRoom {
@@ -255,7 +266,7 @@ export class MatchService implements OnModuleDestroy {
     duration?: number
     mySid?: string
     opponent?: { nickname: string; rankTier: number }
-    players?: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean }>
+    players?: Battle4pPlayerPayload[]
   }> {
     const size = opts?.size === 4 ? 4 : 2
     if (size === 4) {
@@ -291,16 +302,7 @@ export class MatchService implements OnModuleDestroy {
       const player = room?.players.get(userId)
       if (room && player) {
         if (room.type === 'pvp_4p') {
-          const players: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean }> = []
-          for (const [uid] of room.players) {
-            if (uid < 0) {
-              const rp = room.players.get(uid)!
-              players.push({ userId: uid, nickname: `AI-${rp.aiLevel}`, rankTier: 1, isAi: true })
-            } else {
-              const u = await this.userRepo.findOne({ where: { id: uid } })
-              players.push({ userId: uid, nickname: u?.nickname ?? `玩家${uid}`, rankTier: u?.rankTier ?? 1, isAi: false })
-            }
-          }
+          const players = this.buildBattle4pPlayers(room, userId)
           return { status: 'matched' as const, matchId, grid: room.grid, size: room.size, duration: room.duration, mySid: player.sid, players }
         }
         const opponentId = [...room.players.keys()].find((id) => id !== userId)
@@ -568,6 +570,26 @@ export class MatchService implements OnModuleDestroy {
     }
   }
 
+  private buildBattle4pPlayers(
+    room: MatchRoom,
+    viewerId: number,
+  ): Battle4pPlayerPayload[] {
+    return [...room.players.entries()].map(([uid, rp]) => ({
+      userId: uid,
+      nickname: this.playerDisplayName(uid, rp),
+      rankTier: rp.rankTier ?? 1,
+      isAi: uid < 0,
+      isMe: uid === viewerId,
+      aiLevel: rp.aiLevel,
+    }))
+  }
+
+  private playerDisplayName(uid: number, rp?: RoomPlayer): string {
+    if (uid < 0) return rp?.aiLevel ? `AI-${rp.aiLevel}` : 'AI'
+    const nickname = rp?.nickname?.trim()
+    return nickname || `玩家${uid}`
+  }
+
   private isUserConnected(userId: number): boolean {
     // AI 玩家没有真实连接，但由房间内部驱动，视为在线。
     if (userId < 0) return true
@@ -667,6 +689,11 @@ export class MatchService implements OnModuleDestroy {
     if (!userIds.every((uid) => this.isUserConnected(uid))) {
       throw new Error('player offline before 4p match setup')
     }
+    const humanIds = userIds.filter((uid) => uid > 0)
+    const humans = humanIds.length > 0
+      ? await this.userRepo.find({ where: { id: In(humanIds) } })
+      : []
+    const humanMap = new Map(humans.map((user) => [Number(user.id), user]))
     const gridEntity = await this.gridPoolService.acquire('standard')
     if (!gridEntity) throw new NotFoundException('暂无可用网格')
     const matchId = uuidv4()
@@ -698,7 +725,15 @@ export class MatchService implements OnModuleDestroy {
     for (const { userId, sid } of sessions) {
       const isAi = userId < 0
       const lvl = isAi ? (aiLevelMap?.get(userId) ?? 'L3') : undefined
-      players.set(userId, { sid, clientConnected: true, isAi, aiLevel: lvl })
+      const human = isAi ? undefined : humanMap.get(userId)
+      players.set(userId, {
+        sid,
+        clientConnected: true,
+        isAi,
+        aiLevel: lvl,
+        nickname: human?.nickname || undefined,
+        rankTier: human?.rankTier ?? 1,
+      })
       lastScores.set(userId, 0)
       if (isAi && lvl) {
         const pool = this.aiService.buildCandidatePool(samplePotential, lvl)
@@ -731,24 +766,16 @@ export class MatchService implements OnModuleDestroy {
     this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: opponent?.nickname ?? `玩家${opponent?.id ?? ''}`, rankTier: opponent?.rankTier ?? 1 } })
   }
   private sendMatchStart4p(room: MatchRoom, myUserId: number, mySid: string): void {
-    const players: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean; aiLevel?: string }> = []
-    for (const [uid, rp] of room.players) {
-      if (uid < 0) players.push({ userId: uid, nickname: `AI-${rp.aiLevel}`, rankTier: 1, isAi: true, aiLevel: rp.aiLevel })
-      else {
-        // nickname async? use sync fallback; will enrich with DB later if needed
-        players.push({ userId: uid, nickname: `玩家${uid}`, rankTier: 1, isAi: false })
-      }
-    }
-    // enrich nicknames for humans asynchronously but send immediate
-    this.broadcastToUser(myUserId, 'match_start_4p', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, players })
-    // async enrich
-    void (async () => {
-      for (const p of players) if (!p.isAi) {
-        const u = await this.userRepo.findOne({ where: { id: p.userId } })
-        if (u) { p.nickname = u.nickname ?? p.nickname; p.rankTier = u.rankTier ?? 1 }
-      }
-      this.broadcastToUser(myUserId, 'match_start_4p', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, players })
-    })()
+    const players = this.buildBattle4pPlayers(room, myUserId)
+    this.broadcastToUser(myUserId, 'match_start_4p', {
+      matchId: room.matchId,
+      mode: room.mode,
+      grid: room.grid,
+      size: room.size,
+      duration: room.duration,
+      mySid,
+      players,
+    })
   }
 
   private async tick(matchId: string): Promise<void> {
@@ -1025,7 +1052,7 @@ export class MatchService implements OnModuleDestroy {
     for (const uid of ids) if (uid > 0) {
       const myStats = statsMap.get(uid)!
       const myRank = ranks.get(uid)!
-      const allRanks = sorted.map(id => ({ userId: id, score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, maxCombo: statsMap.get(id)!.maxCombo, rank: ranks.get(id)!, isAi: id < 0, aiLevel: room.players.get(id)!.aiLevel ?? null }))
+      const allRanks = sorted.map(id => ({ userId: id, nickname: this.playerDisplayName(id, room.players.get(id)), score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, maxCombo: statsMap.get(id)!.maxCombo, rank: ranks.get(id)!, isAi: id < 0, aiLevel: room.players.get(id)!.aiLevel ?? null }))
       this.broadcastToUser(uid, 'match_end_4p', { matchId, myRank, won: myRank === 1, forfeit: forfeitUserId === uid, forfeitReason: forfeitUserId === uid ? forfeitReason : null, my: myStats, ranks: allRanks, winnerUserId: winnerId })
     }
     for (const uid of ids) if (uid > 0) this.playerMatch.delete(uid)

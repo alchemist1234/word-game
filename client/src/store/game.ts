@@ -13,6 +13,7 @@ import {
   fetchEconomy,
   fetchRankMe,
   type SubmitWordResponse,
+  type Battle4pPlayerView,
 } from '../api'
 import { connectSocket, sendWs, isWsConnected, type WsMessage } from '../api/socket'
 
@@ -121,10 +122,17 @@ export const useGameStore = defineStore('game', () => {
   const rankInfo = ref<{ rankTier: number; rankScore: number; wins: number; losses: number; winRate: number; season: string } | null>(null)
   // 迭代8a：4人混战
   const battle4pMode = ref(false)
-  const battle4pPlayers = ref<Array<{ userId: number; nickname: string; rankTier: number; score: number; combo: number; rank: number; isAi: boolean }>>([])
+  const battle4pPlayers = ref<Array<Battle4pPlayerView & { score: number; combo: number; rank: number }>>([])
   const battle4pRemaining = ref(0)
   const battle4pPhase = ref<'idle' | 'queuing' | 'countdown' | 'playing' | 'finished'>('idle')
-  const battle4pEnd = ref<{ myRank: number; won: boolean; ranks: Array<{ userId: number; score: number; rank: number; isAi: boolean }> } | null>(null)
+  interface Battle4pRankEntry {
+    userId: number
+    nickname?: string
+    score: number
+    rank: number
+    isAi: boolean
+  }
+  const battle4pEnd = ref<{ myRank: number; won: boolean; ranks: Battle4pRankEntry[] } | null>(null)
   const freezeUntil = ref<number | null>(null)
 
   interface MatchPlayerView {
@@ -427,7 +435,7 @@ export const useGameStore = defineStore('game', () => {
     if (pending) processWordResponse(res, pending)
   }
 
-  function applyMatchStart4pData(d: { matchId: string; grid: string[][]; size: number; duration: number; mySid: string; players: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean }> }) {
+  function applyMatchStart4pData(d: { matchId: string; grid: string[][]; size: number; duration: number; mySid: string; players: Battle4pPlayerView[] }) {
     battle4pMode.value = true
     matchMode.value = true
     matchId.value = d.matchId
@@ -471,7 +479,7 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     if (msg.event === 'match_start_4p') {
-      applyMatchStart4pData(msg.data as { matchId: string; grid: string[][]; size: number; duration: number; mySid: string; players: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean }> })
+      applyMatchStart4pData(msg.data as { matchId: string; grid: string[][]; size: number; duration: number; mySid: string; players: Battle4pPlayerView[] })
       return
     }
     if (msg.event === 'match_tick_4p') {
@@ -490,8 +498,8 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     if (msg.event === 'match_end_4p') {
-      const d = msg.data as { matchId: string; myRank: number; won: boolean; ranks: Array<{ userId: number; score: number; rank: number; isAi: boolean }>; my: unknown; winnerUserId: number }
-      battle4pEnd.value = d as unknown as { myRank: number; won: boolean; ranks: Array<{ userId: number; score: number; rank: number; isAi: boolean }> }
+      const d = msg.data as { matchId: string; myRank: number; won: boolean; ranks: Battle4pRankEntry[]; my: unknown; winnerUserId: number }
+      battle4pEnd.value = d
       battle4pPhase.value = 'finished'
       matchPhase.value = 'finished'
       phase.value = 'idle'

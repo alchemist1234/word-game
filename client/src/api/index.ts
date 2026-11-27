@@ -199,6 +199,15 @@ export async function fetchPokedexTitles(): Promise<{ collected: number; titles:
 }
 
 // ===== Match API（迭代6：实时 1v1 对战，迭代8：4人混战） =====
+export interface Battle4pPlayerView {
+  userId: number
+  nickname: string
+  rankTier: number
+  isAi: boolean
+  isMe: boolean
+  aiLevel?: string
+}
+
 export interface MatchQueueResponse {
   status: 'queued' | 'matched' | 'timeout'
   matchId?: string
@@ -208,7 +217,7 @@ export interface MatchQueueResponse {
   duration?: number
   mySid?: string
   opponent?: { nickname: string; rankTier: number }
-  players?: Array<{ userId: number; nickname: string; rankTier: number; isAi: boolean }>
+  players?: Battle4pPlayerView[]
 }
 
 /** 入队匹配（8a：支持 size=4 四人混战，mode=ranked 段位赛） */
