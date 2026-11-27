@@ -9,7 +9,7 @@ import { UserEntity } from '../user/user.entity'
 import { MatchEntity } from '../match/match.entity'
 import { MatchPlayerEntity } from '../match/match-player.entity'
 import { LeaderboardSnapshotEntity } from '../leaderboard/leaderboard-snapshot.entity'
-import { cstDateStr, cstMonthStr } from '../common/time'
+import { cstDateStr, cstMonthRange, cstMonthStr } from '../common/time'
 import { UPDATE_LEADERBOARD_SCRIPT } from '../game/redis-scripts'
 import { SeasonSettlementEntity } from './season-settlement.entity'
 import { AchievementService } from '../achievement/achievement.service'
@@ -41,7 +41,6 @@ export class RankService {
   private readonly logger = new Logger(RankService.name)
   constructor(
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
-    @InjectRepository(MatchEntity) private readonly matchRepo: Repository<MatchEntity>,
     @InjectRepository(MatchPlayerEntity) private readonly mpRepo: Repository<MatchPlayerEntity>,
     @InjectRepository(LeaderboardSnapshotEntity) private readonly snapRepo: Repository<LeaderboardSnapshotEntity>,
     @InjectRepository(SeasonSettlementEntity) private readonly seasonRepo: Repository<SeasonSettlementEntity>,
@@ -61,21 +60,28 @@ export class RankService {
   }> {
     const user = await this.userRepo.findOne({ where: { id: userId } })
     const season = cstMonthStr(new Date())
-    const playerRows = await this.mpRepo.find({ where: { userId, isAi: false } })
-    const matchIds = [...new Set(playerRows.map((row) => row.matchId))]
-    const matches = matchIds.length > 0
-      ? await this.matchRepo.find({ where: { id: In(matchIds) } })
-      : []
-    const matchById = new Map(matches.map((match) => [match.id, match]))
+    const { start: seasonStart, end: seasonEnd } = cstMonthRange(season)
+    // 用 join 把赛季/模式/状态条件下推，避免拉取用户全部历史对局和超长 IN 列表。
+    const rows = await this.mpRepo
+      .createQueryBuilder('mp')
+      .innerJoin(MatchEntity, 'm', 'm.id = mp.matchId')
+      .select('m."winnerId"', 'winnerId')
+      .where('mp.userId = :userId', { userId })
+      .andWhere('mp.isAi = false')
+      .andWhere("m.mode = 'ranked'")
+      .andWhere("m.status <> 'ongoing'")
+      .andWhere('m.endedAt >= :start AND m.endedAt < :end', {
+        start: seasonStart,
+        end: seasonEnd,
+      })
+      .getRawMany<{ winnerId: string | null }>()
     let wins = 0
     let losses = 0
     let draws = 0
-    for (const row of playerRows) {
-      const match = matchById.get(row.matchId)
-      if (!match || match.status === 'ongoing' || match.mode !== 'ranked') continue
+    for (const row of rows) {
       // winnerId 为空表示平局；4p 中只有最终 winnerId 计胜，其余计负。
-      if (match.winnerId === null) draws += 1
-      else if (match.winnerId === userId) wins += 1
+      if (row.winnerId === null || row.winnerId === undefined) draws += 1
+      else if (Number(row.winnerId) === userId) wins += 1
       else losses += 1
     }
     const total = wins + losses
