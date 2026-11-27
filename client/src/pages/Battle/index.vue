@@ -7,7 +7,7 @@ import type { CellPos } from '../../core/types'
 import { foundCellSet, sortByRarity } from '../../core/rarity'
 import { queueMatch, matchQueueStatus, cancelMatchQueue, abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
-import { playFail, playCombo } from '../../utils/sound'
+import { useBattleFeedback } from '../../composables/useBattleFeedback'
 
 const store = useGameStore()
 
@@ -146,61 +146,7 @@ watch(
   },
 )
 
-// ===== 反馈与连击（对齐单人闯关 Game 页：错词红闪 + 连击加分/倒计时） =====
-// 连击倒计时（本地 UI 显示，服务端权威判定一致性）
-const COMBO_WINDOW = 10000
-const comboCountdownMs = ref(0)
-let comboInterval: ReturnType<typeof setInterval> | null = null
-
-const comboBarWidth = computed(
-  () => `${Math.max(0, (comboCountdownMs.value / COMBO_WINDOW) * 100)}%`,
-)
-
-function startComboCountdown() {
-  comboCountdownMs.value = COMBO_WINDOW
-  if (comboInterval) clearInterval(comboInterval)
-  comboInterval = setInterval(() => {
-    comboCountdownMs.value -= 100
-    if (comboCountdownMs.value <= 0) {
-      comboCountdownMs.value = 0
-      if (comboInterval) {
-        clearInterval(comboInterval)
-        comboInterval = null
-      }
-    }
-  }, 100)
-}
-
-const failFlash = ref(false)
-let failTimer: ReturnType<typeof setTimeout> | null = null
-let feedbackTimer: ReturnType<typeof setTimeout> | null = null
-
-watch(
-  () => store.lastFeedback,
-  (fb) => {
-    if (!fb) return
-    if (fb === 'success') {
-      // 连击 >=1 时播连击音阶 + 重启倒计时进度条（与单人闯关一致）
-      if (store.combo >= 1) playCombo(store.combo)
-      startComboCountdown()
-      if (feedbackTimer) clearTimeout(feedbackTimer)
-      feedbackTimer = setTimeout(() => store.clearFeedback(), 800)
-    } else if (fb === 'fail') {
-      // 错词：背景红色闪烁 + 低音 + 轻震动
-      failFlash.value = true
-      playFail()
-      uni.vibrateShort({ type: 'light' })
-      if (failTimer) clearTimeout(failTimer)
-      failTimer = setTimeout(() => {
-        failFlash.value = false
-        store.clearFeedback()
-      }, 350)
-    } else if (fb === 'duplicate') {
-      if (feedbackTimer) clearTimeout(feedbackTimer)
-      feedbackTimer = setTimeout(() => store.clearFeedback(), 600)
-    }
-  },
-)
+const { comboBarWidth, failFlash } = useBattleFeedback()
 
 // ===== 结算 =====
 const end = computed(() => store.matchEnd)
@@ -272,9 +218,6 @@ onBackPress(() => {
 
 onUnmounted(() => {
   if (countdownTimer) clearInterval(countdownTimer)
-  if (comboInterval) clearInterval(comboInterval)
-  if (failTimer) clearTimeout(failTimer)
-  if (feedbackTimer) clearTimeout(feedbackTimer)
 })
 </script>
 

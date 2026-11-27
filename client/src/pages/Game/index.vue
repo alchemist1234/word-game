@@ -5,10 +5,16 @@ import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
 import { foundCellSet, sortByRarity } from '../../core/rarity'
-import { playSuccess, playIdiom, playFail, playCombo } from '../../utils/sound'
+import { playSuccess, playIdiom } from '../../utils/sound'
+import { useBattleFeedback } from '../../composables/useBattleFeedback'
 import { fetchItems, useItem, type ItemConfig, startDailyRequest, startChallengeRequest, fetchInventory, fetchEconomy, applyWord } from '../../api'
 
 const store = useGameStore()
+const { comboBarWidth, failFlash } = useBattleFeedback({
+  pauseWhen: () =>
+    store.freezeUntil !== null && Date.now() < store.freezeUntil,
+  clearFeedback: false,
+})
 const itemConfigs = ref<ItemConfig[]>([])
 const hintCell = ref<{ row: number; col: number } | null>(null)
 const hintChar = ref<string | null>(null)
@@ -327,45 +333,13 @@ const objectiveText = computed(() => {
   return ''
 })
 
-// 连击倒计时（本地 UI 显示，服务端权威判定一致性）
-const COMBO_WINDOW = 10000
-const comboCountdownMs = ref(0)
-let comboInterval: ReturnType<typeof setInterval> | null = null
-
-const comboBarWidth = computed(
-  () => `${Math.max(0, (comboCountdownMs.value / COMBO_WINDOW) * 100)}%`,
-)
-
-function startComboCountdown() {
-  comboCountdownMs.value = COMBO_WINDOW
-  if (comboInterval) clearInterval(comboInterval)
-  comboInterval = setInterval(() => {
-    // 冻结期间连击条暂停
-    if (store.freezeUntil !== null && Date.now() < store.freezeUntil) return
-    comboCountdownMs.value -= 100
-    if (comboCountdownMs.value <= 0) {
-      comboCountdownMs.value = 0
-      if (comboInterval) {
-        clearInterval(comboInterval)
-        comboInterval = null
-      }
-    }
-  }, 100)
-}
-
 // 飘字与反馈：成功飘字（稀有度颜色）+ 失败震动 + 音效
 const floatVisible = ref(false)
-const failFlash = ref(false)
 let floatTimer: ReturnType<typeof setTimeout> | null = null
-let failTimer: ReturnType<typeof setTimeout> | null = null
 
 onUnmounted(() => {
-  if (comboInterval) clearInterval(comboInterval)
   if (freezeTimer) clearInterval(freezeTimer)
   if (floatTimer) clearTimeout(floatTimer)
-  if (failTimer) clearTimeout(failTimer)
-  // 取消定时器后其内部的 clearFeedback 不会执行，避免 store 反馈状态残留。
-  store.clearFeedback()
 })
 
 const floatColorClass = computed(() => {
@@ -379,30 +353,15 @@ watch(
   () => store.lastFeedback,
   (fb) => {
     if (!fb) return
-    if (fb === 'success') {
-      floatVisible.value = true
-      if (store.lastFoundRarity === 'idiom') playIdiom()
-      else playSuccess()
-      if (store.combo >= 1) playCombo(store.combo)
-      startComboCountdown()
-      if (floatTimer) clearTimeout(floatTimer)
-      floatTimer = setTimeout(() => {
-        floatVisible.value = false
-        store.clearFeedback()
-      }, 800)
-    } else if (fb === 'fail') {
-      failFlash.value = true
-      playFail()
-      uni.vibrateShort({ type: 'light' })
-      if (failTimer) clearTimeout(failTimer)
-      failTimer = setTimeout(() => {
-        failFlash.value = false
-        store.clearFeedback()
-      }, 350)
-    } else if (fb === 'duplicate') {
-      if (floatTimer) clearTimeout(floatTimer)
-      floatTimer = setTimeout(() => store.clearFeedback(), 600)
-    }
+    if (fb !== 'success') return
+    floatVisible.value = true
+    if (store.lastFoundRarity === 'idiom') playIdiom()
+    else playSuccess()
+    if (floatTimer) clearTimeout(floatTimer)
+    floatTimer = setTimeout(() => {
+      floatVisible.value = false
+      store.clearFeedback()
+    }, 800)
   },
 )
 </script>
