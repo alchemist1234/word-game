@@ -236,6 +236,7 @@ export const useGameStore = defineStore('game', () => {
     lastFailWord.value = null
     lastFailReason.value = null
     appliedWords.value = []
+    freezeUntil.value = null
   }
 
   function clearDailyChallengeState() {
@@ -731,6 +732,8 @@ export const useGameStore = defineStore('game', () => {
 
   function restart() {
     clearTimer()
+    economy.value = null
+    rankInfo.value = null
     phase.value = 'idle'
     matchSessionId.value = ''
     grid.value = []

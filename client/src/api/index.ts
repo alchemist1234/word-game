@@ -27,8 +27,11 @@ async function request(
   const res = await fetch(`${BASE}${url}`, { ...options, headers })
   if (res.status === 401) {
     clearToken()
+    uni.$emit('auth:expired')
     uni.reLaunch({ url: '/pages/Login/index' })
-    throw new Error('未授权，请重新登录')
+    const error = new Error('未授权，请重新登录') as Error & { status?: number }
+    error.status = 401
+    throw error
   }
   return res
 }
@@ -289,7 +292,11 @@ export async function createChallenge(matchSessionId: string): Promise<{ challen
 }
 export async function fetchChallengeDetail(id: string): Promise<ChallengeDetailResponse> {
   const res = await request(`/challenge/${id}`)
-  if (!res.ok) throw new Error('获取挑战失败')
+  if (!res.ok) {
+    const error = new Error('获取挑战失败') as Error & { status?: number }
+    error.status = res.status
+    throw error
+  }
   return res.json()
 }
 export async function startChallengeRequest(id: string): Promise<ChallengeStartResponse> {

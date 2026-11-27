@@ -32,9 +32,11 @@ async function onLogin() {
   try {
     const res = await login('h5', phone.value, code.value)
     setToken(res.token)
-    // 建立 WebSocket 连接（划词判定走长连接）
+    // 清掉上一个账号的残留状态，再建立新连接。
+    const store = useGameStore()
+    store.restart()
     disconnectSocket()
-    useGameStore().connectWs()
+    store.connectWs()
     const pending = uni.getStorageSync('pendingChallenge')
     if (pending) {
       uni.removeStorageSync('pendingChallenge')

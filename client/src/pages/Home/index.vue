@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { clearToken, fetchEconomy, fetchRankMe } from '../../api'
-import { disconnectSocket } from '../../api/socket'
+import { fetchEconomy, fetchRankMe } from '../../api'
+import { logout } from '../../utils/session'
 
 /** 大厅首页（GDD §6.1 P0 + 迭代7：每日/排行榜入口 + 迭代8a：段位/4人/经济） */
 const economy = ref<{ coins: number; diamonds: number; stamina: number; maxStamina: number; rankTier: number } | null>(null)
@@ -52,9 +52,7 @@ function onWordApplies() {
   uni.navigateTo({ url: '/pages/WordApply/index' })
 }
 function onLogout() {
-  disconnectSocket()
-  clearToken()
-  uni.reLaunch({ url: '/pages/Login/index' })
+  logout()
 }
 </script>
 

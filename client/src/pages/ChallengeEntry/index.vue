@@ -25,9 +25,10 @@ onLoad((opts?: { challenge?: string }) => {
     return
   }
   challengeId.value = id
-  // Check token: if not logged in, save pending and go to login
+  // 先保存 pending，token 过期时 401 跳登录也能回到本挑战。
+  uni.setStorageSync('pendingChallenge', id)
+  // Check token: if not logged in, go to login
   if (!getToken()) {
-    uni.setStorageSync('pendingChallenge', id)
     uni.reLaunch({ url: '/pages/Login/index' })
     return
   }
@@ -37,8 +38,13 @@ onLoad((opts?: { challenge?: string }) => {
 async function load() {
   try {
     detail.value = await fetchChallengeDetail(challengeId.value)
+    uni.removeStorageSync('pendingChallenge')
   } catch (e) {
     errorMsg.value = (e as Error).message
+    // 401 会清 token 并跳登录，保留 pending 以便重新登录后回来；
+    // 其它错误（404/网络/500）不应让下次登录继续跳这个无效挑战。
+    const status = (e as Error & { status?: number }).status
+    if (status !== 401) uni.removeStorageSync('pendingChallenge')
   }
 }
 
