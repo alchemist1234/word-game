@@ -24,8 +24,10 @@ function createService(session: Record<string, string> = {}): ItemService {
     decr: jest.fn(async () => 0),
     expire: jest.fn(async () => 1),
     eval: jest.fn(async () => 1),
+    exists: jest.fn(async () => 0),
     smembers: jest.fn(async () => []),
     hset: jest.fn(async () => 1),
+    hdel: jest.fn(async () => 1),
     del: jest.fn(async () => 1),
   } as unknown as Redis
   return new ItemService(

@@ -34,6 +34,17 @@ interface GridPos {
   col: number
 }
 
+type ItemDeduction =
+  | { kind: 'inventory' }
+  | { kind: 'coins'; amount: number }
+  | { kind: 'diamonds'; amount: number }
+
+interface EffectRollback {
+  fields: Record<string, string>
+  missingFields: string[]
+  found?: string[]
+}
+
 function findWordPath(grid: string[][], word: string): GridPos[] | null {
   const size = grid.length
   const directions = [-1, -1, -1, 0, 0, 1, 1, -1, 1, 0, 1, 1, -1, 1, 0, 1]
@@ -104,7 +115,10 @@ export class ItemService {
       const userRepo = manager.getRepository(UserEntity)
       const itemRepo = manager.getRepository(UserItemEntity)
       const totalCost = cfg.cost * quantity
-      const user = await userRepo.findOne({ where: { id: userId } })
+      const user = await userRepo.findOne({
+        where: { id: userId },
+        lock: { mode: 'pessimistic_write' },
+      })
       if (!user) throw new NotFoundException('用户不存在')
       if (cfg.costType === 'coins') {
         if (user.coins < totalCost) throw new BadRequestException('金币不足')
@@ -114,7 +128,10 @@ export class ItemService {
         user.diamonds -= totalCost
       }
       await userRepo.save(user)
-      let inventory = await itemRepo.findOne({ where: { userId, itemId } })
+      let inventory = await itemRepo.findOne({
+        where: { userId, itemId },
+        lock: { mode: 'pessimistic_write' },
+      })
       if (!inventory) {
         inventory = itemRepo.create({ userId, itemId, quantity: 0 })
       }
@@ -149,6 +166,7 @@ export class ItemService {
     const session = await this.redis.hgetall(`match_session:${matchSessionId}`)
     if (!session || !session.grid) throw new NotFoundException('会话不存在或已过期')
     if (session.userId !== userId.toString()) throw new BadRequestException('会话不属于当前用户')
+    await this.assertSessionActive(matchSessionId)
     const startedAt = parseInt(session.startedAt || '0', 10)
     const duration = parseInt(session.duration || '0', 10)
     const fallbackDeadline =
@@ -177,10 +195,8 @@ export class ItemService {
     const lock = await this.redis.set(lockKey, lockToken, 'EX', 10, 'NX')
     if (lock !== 'OK') throw new BadRequestException('道具正在使用中，请稍后重试')
     let usageCount = 0
-    let inventoryRow: UserItemEntity | null = null
-    let userRow: UserEntity | null = null
-    let deducted = false
-    let shuffleRollback: { fields: Record<string, string>; found: string[] } | null = null
+    let deduction: ItemDeduction | null = null
+    let effectRollback: EffectRollback | null = null
     try {
       usageCount = await this.redis.incr(usageKey)
       await this.redis.expire(usageKey, 600)
@@ -189,63 +205,71 @@ export class ItemService {
         throw new BadRequestException('已达本局使用上限')
       }
 
-      inventoryRow = await this.itemRepo.findOne({ where: { userId, itemId } })
-      if (inventoryRow && inventoryRow.quantity > 0) {
-        inventoryRow.quantity -= 1
-        await this.itemRepo.save(inventoryRow)
-        deducted = true
-      } else {
-        userRow = await this.userRepo.findOne({ where: { id: userId } })
-        if (!userRow) throw new NotFoundException('用户不存在')
-        if (cfg.costType === 'coins') {
-          if (userRow.coins < cfg.cost) throw new BadRequestException('金币不足')
-          userRow.coins -= cfg.cost
-        } else {
-          if (userRow.diamonds < cfg.cost) throw new BadRequestException('钻石不足')
-          userRow.diamonds -= cfg.cost
-        }
-        await this.userRepo.save(userRow)
-        deducted = true
-      }
+      deduction = await this.dataSource.transaction(
+        async (manager): Promise<ItemDeduction> => {
+          const userRepo = manager.getRepository(UserEntity)
+          const itemRepo = manager.getRepository(UserItemEntity)
+          // 同一用户的购买/使用统一先锁用户行，避免不同道具并发扣同一份余额。
+          const user = await userRepo.findOne({
+            where: { id: userId },
+            lock: { mode: 'pessimistic_write' },
+          })
+          if (!user) throw new NotFoundException('用户不存在')
+          const inventory = await itemRepo.findOne({
+            where: { userId, itemId },
+            lock: { mode: 'pessimistic_write' },
+          })
+          if (inventory && inventory.quantity > 0) {
+            inventory.quantity -= 1
+            await itemRepo.save(inventory)
+            return { kind: 'inventory' }
+          }
+          if (cfg.costType === 'coins') {
+            if (user.coins < cfg.cost) throw new BadRequestException('金币不足')
+            user.coins -= cfg.cost
+            await userRepo.save(user)
+            return { kind: 'coins', amount: cfg.cost }
+          }
+          if (user.diamonds < cfg.cost) throw new BadRequestException('钻石不足')
+          user.diamonds -= cfg.cost
+          await userRepo.save(user)
+          return { kind: 'diamonds', amount: cfg.cost }
+        },
+      )
 
-      if (cfg.effect === 'shuffle') {
-        shuffleRollback = {
-          fields: {
-            grid: session.grid,
-            potentialWords: session.potentialWords ?? '[]',
-            potentialWordsWithRarity: session.potentialWordsWithRarity ?? '[]',
-            potentialCount: session.potentialCount ?? '0',
-            size: session.size ?? String(session.grid ? JSON.parse(session.grid).length : 0),
-          },
-          found: await this.redis.smembers(`match_session:${matchSessionId}:found`),
-        }
-      }
+      // 扣款与 effect 之间再检查一次，缩小与 endGame 并发时的窗口。
+      await this.assertSessionActive(matchSessionId)
+      effectRollback = await this.captureEffectRollback(
+        cfg,
+        session,
+        matchSessionId,
+      )
       const result = await this.applyEffect(cfg, session, matchSessionId, userId)
+      // effect 期间若完成结算，回滚 effect/扣款，避免把状态写到已结算会话。
+      await this.assertSessionActive(matchSessionId)
       return result
     } catch (error) {
-      // 背包/货币与 Redis 次数均在同一临界区内，失败时尽力补偿。
-      try {
-        if (shuffleRollback) {
-          await this.redis.hset(`match_session:${matchSessionId}`, shuffleRollback.fields)
-          const foundKey = `match_session:${matchSessionId}:found`
-          await this.redis.del(foundKey)
-          if (shuffleRollback.found.length > 0) {
-            await this.redis.sadd(foundKey, ...shuffleRollback.found)
-          }
+      if (effectRollback) {
+        try {
+          await this.restoreEffectRollback(matchSessionId, effectRollback)
+        } catch (rollbackError) {
+          this.logger.warn(`item effect rollback failed: ${(rollbackError as Error).message}`)
         }
-        if (deducted && inventoryRow) {
-          inventoryRow.quantity += 1
-          await this.itemRepo.save(inventoryRow)
-        } else if (deducted && userRow) {
-          if (cfg.costType === 'coins') userRow.coins += cfg.cost
-          else userRow.diamonds += cfg.cost
-          await this.userRepo.save(userRow)
+      }
+      const currentDeduction = deduction
+      if (currentDeduction) {
+        try {
+          await this.refundDeduction(userId, itemId, currentDeduction)
+        } catch (rollbackError) {
+          this.logger.warn(`item deduction rollback failed: ${(rollbackError as Error).message}`)
         }
-        if (usageCount > 0 && usageCount <= cfg.maxPerLevel) {
+      }
+      if (usageCount > 0 && usageCount <= cfg.maxPerLevel) {
+        try {
           await this.redis.decr(usageKey)
+        } catch (rollbackError) {
+          this.logger.warn(`item usage rollback failed: ${(rollbackError as Error).message}`)
         }
-      } catch (rollbackError) {
-        this.logger.warn(`item rollback failed: ${(rollbackError as Error).message}`)
       }
       throw error
     } finally {
@@ -260,6 +284,117 @@ export class ItemService {
         this.logger.warn(`item lock release failed: ${(error as Error).message}`)
       }
     }
+  }
+
+  private isSessionEnded(session: Record<string, string>): boolean {
+    const settlingActive =
+      session.settling === '1' &&
+      Number(session.settleLockUntil || '0') > Date.now()
+    return session.settled === '1' || settlingActive
+  }
+
+  private async assertSessionActive(matchSessionId: string): Promise<void> {
+    const [session, endLock] = await Promise.all([
+      this.redis.hgetall(`match_session:${matchSessionId}`),
+      this.redis.exists(`match_session:${matchSessionId}:end-lock`),
+    ])
+    if (!session.grid || endLock === 1 || this.isSessionEnded(session)) {
+      throw new BadRequestException('对局已结束')
+    }
+  }
+
+  private async captureEffectRollback(
+    cfg: ItemConfig,
+    session: Record<string, string>,
+    matchSessionId: string,
+  ): Promise<EffectRollback | null> {
+    if (cfg.effect === 'shuffle') {
+      return {
+        fields: {
+          grid: session.grid,
+          potentialWords: session.potentialWords ?? '[]',
+          potentialWordsWithRarity: session.potentialWordsWithRarity ?? '[]',
+          potentialCount: session.potentialCount ?? '0',
+          size: session.size ?? String(session.grid ? JSON.parse(session.grid).length : 0),
+        },
+        missingFields: [],
+        found: await this.redis.smembers(`match_session:${matchSessionId}:found`),
+      }
+    }
+    if (cfg.effect === 'freeze') {
+      const fields = {
+        freezeUntil: session.freezeUntil ?? '',
+        deadlineAt: session.deadlineAt ?? '',
+        lastWordAt: session.lastWordAt ?? '',
+      }
+      return {
+        fields,
+        missingFields: Object.keys(fields).filter((key) => !(key in session)),
+      }
+    }
+    if (cfg.effect === 'double') {
+      return {
+        fields: { nextDouble: session.nextDouble ?? '' },
+        missingFields: 'nextDouble' in session ? [] : ['nextDouble'],
+      }
+    }
+    return null
+  }
+
+  private async restoreEffectRollback(
+    matchSessionId: string,
+    rollback: EffectRollback,
+  ): Promise<void> {
+    const key = `match_session:${matchSessionId}`
+    const [latest, endLock] = await Promise.all([
+      this.redis.hgetall(key),
+      this.redis.exists(`${key}:end-lock`),
+    ])
+    // 结算已经开始/完成时不能覆盖已结算数据，交给结算路径处理。
+    if (!latest.grid || endLock === 1 || this.isSessionEnded(latest)) return
+    if (Object.keys(rollback.fields).length > 0) {
+      await this.redis.hset(key, rollback.fields)
+    }
+    if (rollback.missingFields.length > 0) {
+      await this.redis.hdel(key, ...rollback.missingFields)
+    }
+    if (rollback.found && rollback.found.length > 0) {
+      // 只补回 effect 前的词，不删除 effect 期间玩家新提交的词。
+      await this.redis.sadd(`${key}:found`, ...rollback.found)
+    }
+  }
+
+  private async refundDeduction(
+    userId: number,
+    itemId: string,
+    deduction: ItemDeduction,
+  ): Promise<void> {
+    await this.dataSource.transaction(async (manager) => {
+      if (deduction.kind === 'inventory') {
+        await manager.increment(
+          UserItemEntity,
+          { userId, itemId },
+          'quantity',
+          1,
+        )
+        return
+      }
+      if (deduction.kind === 'coins') {
+        await manager.increment(
+          UserEntity,
+          { id: userId },
+          'coins',
+          deduction.amount,
+        )
+        return
+      }
+      await manager.increment(
+        UserEntity,
+        { id: userId },
+        'diamonds',
+        deduction.amount,
+      )
+    })
   }
 
   private async applyEffect(
