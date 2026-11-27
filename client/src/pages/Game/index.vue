@@ -82,23 +82,22 @@ function itemQty(it: ItemConfig): number {
 }
 
 async function loadItems() {
-  try {
-    const res = await fetchItems()
-    itemConfigs.value = res.items
-  } catch (error: unknown) {
-    console.warn('[Game] load items failed', error)
+  const [items, inv, eco] = await Promise.allSettled([
+    fetchItems(),
+    fetchInventory(),
+    fetchEconomy(),
+  ])
+  if (items.status === 'fulfilled') itemConfigs.value = items.value.items
+  else console.warn('[Game] load items failed', items.reason)
+  if (inv.status === 'fulfilled') {
+    inventoryMap.value = new Map(inv.value.items.map((i) => [i.itemId, i.quantity]))
+  } else {
+    console.warn('[Game] load inventory failed', inv.reason)
   }
-  try {
-    const inv = await fetchInventory()
-    inventoryMap.value = new Map(inv.items.map((i) => [i.itemId, i.quantity]))
-  } catch (error: unknown) {
-    console.warn('[Game] load inventory failed', error)
-  }
-  try {
-    const eco = await fetchEconomy()
-    economyInfo.value = { coins: eco.coins, diamonds: eco.diamonds }
-  } catch (error: unknown) {
-    console.warn('[Game] load economy failed', error)
+  if (eco.status === 'fulfilled') {
+    economyInfo.value = { coins: eco.value.coins, diamonds: eco.value.diamonds }
+  } else {
+    console.warn('[Game] load economy failed', eco.reason)
   }
 }
 

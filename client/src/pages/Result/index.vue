@@ -13,19 +13,43 @@ const manualWord = ref('')
 const applyingWord = ref<string | null>(null)
 const applyStatus = ref<Map<string, string>>(new Map())
 
+let applyLoadSeq = 0
+
 async function loadApplyStatus() {
-  applyStatus.value = new Map()
-  for (const a of store.invalidAttempts) {
-    try {
-      const res = await fetchWordSupporters(a.word)
-      if (res.inDict) applyStatus.value.set(a.word, '已收录，新开对局可用')
-      else if (res.appliedByMe || store.hasWordApplied(a.word)) {
-        applyStatus.value.set(a.word, `已申请 ${res.supporters}/${res.threshold}，待审核`)
+  const seq = ++applyLoadSeq
+  const words = store.invalidAttempts.map((attempt) => attempt.word)
+  const appliedBefore = new Set(store.appliedWords)
+  const status = new Map<string, string>()
+  const queried: string[] = []
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor++
+      if (index >= words.length) return
+      const word = words[index]
+      try {
+        const res = await fetchWordSupporters(word)
+        queried.push(word)
+        if (res.inDict) status.set(word, '已收录，新开对局可用')
+        else if (res.appliedByMe || store.hasWordApplied(word)) {
+          status.set(word, `已申请 ${res.supporters}/${res.threshold}，待审核`)
+        }
+      } catch {
+        // 查询失败不阻塞展示，保留已有状态
       }
-    } catch {
-      // 查询失败不阻塞展示，保留申请按钮
     }
   }
+  const workers = Math.min(4, words.length)
+  await Promise.all(Array.from({ length: workers }, () => worker()))
+  if (seq !== applyLoadSeq) return
+  // 查询成功的词以最新结果为准（无状态则清除旧状态），查询失败的词保留旧状态；
+  // 本次加载期间用户刚申请的词保护本地最新提示。
+  queried.forEach((word) => {
+    if (!appliedBefore.has(word) && store.hasWordApplied(word)) return
+    const text = status.get(word)
+    if (text) applyStatus.value.set(word, text)
+    else applyStatus.value.delete(word)
+  })
 }
 
 onShow(() => {

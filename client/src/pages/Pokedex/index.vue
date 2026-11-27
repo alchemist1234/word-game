@@ -18,12 +18,18 @@ const collected = ref(0)
 async function load() {
   loading.value = true
   try {
-    data.value = await fetchPokedex(groupBy.value ? { groupBy: groupBy.value } : undefined)
-    const t = await fetchPokedexTitles()
-    titles.value = t.titles
-    collected.value = t.collected
-  } catch (e) {
-    console.error('fetchPokedex', e)
+    const [pokedex, titleInfo] = await Promise.allSettled([
+      fetchPokedex(groupBy.value ? { groupBy: groupBy.value } : undefined),
+      fetchPokedexTitles(),
+    ])
+    if (pokedex.status === 'fulfilled') data.value = pokedex.value
+    else console.error('fetchPokedex', pokedex.reason)
+    if (titleInfo.status === 'fulfilled') {
+      titles.value = titleInfo.value.titles
+      collected.value = titleInfo.value.collected
+    } else {
+      console.error('fetchPokedexTitles', titleInfo.reason)
+    }
   } finally {
     loading.value = false
   }
