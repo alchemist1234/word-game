@@ -7,6 +7,8 @@ const RARITY_MAP: Record<string, string> = { common: '常见', normal: '一般',
 function rarityLabel(r: string): string { return RARITY_MAP[r] ?? r }
 function groupLabel(k: string): string { return RARITY_MAP[k] ?? k }
 
+type PokedexWord = PokedexResponse['words'][number]
+
 const data = ref<PokedexResponse | null>(null)
 const loading = ref(true)
 const groupBy = ref<'rarity' | 'length' | 'tag'>('rarity')
@@ -32,6 +34,15 @@ function switchGroup(g: 'rarity' | 'length' | 'tag') {
   load()
 }
 
+function onWord(w: PokedexWord) {
+  uni.showModal({
+    title: `${w.word} · ${rarityLabel(w.rarity)}`,
+    content: w.meaning || '暂无释义',
+    showCancel: false,
+    confirmText: '知道了',
+  })
+}
+
 onShow(load)
 </script>
 
@@ -53,7 +64,13 @@ onShow(load)
         <view v-for="g in data.groups" :key="g.key" class="group">
           <text class="group-key">{{ groupBy === 'rarity' ? groupLabel(g.key) : g.key }} ({{ g.count }})</text>
           <view class="words-grid">
-            <view v-for="w in g.words" :key="w.word" class="word-tag" :class="'rarity-' + w.rarity">
+            <view
+              v-for="w in g.words"
+              :key="w.word"
+              class="word-tag"
+              :class="'rarity-' + w.rarity"
+              @tap="onWord(w)"
+            >
               <text class="word">{{ w.word }}</text>
             </view>
           </view>
@@ -61,7 +78,13 @@ onShow(load)
       </template>
       <template v-else>
         <view class="words-grid">
-          <view v-for="w in data?.words" :key="w.word" class="word-tag" :class="'rarity-' + w.rarity">
+          <view
+            v-for="w in data?.words"
+            :key="w.word"
+            class="word-tag"
+            :class="'rarity-' + w.rarity"
+            @tap="onWord(w)"
+          >
             <text class="word">{{ w.word }}</text>
           </view>
         </view>
