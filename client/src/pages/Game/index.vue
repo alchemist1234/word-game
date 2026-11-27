@@ -37,6 +37,7 @@ watch(
   },
 )
 async function onApplyWord() {
+  if (store.settling) return
   const word = store.lastFailWord
   if (!word || applying.value || store.hasWordApplied(word)) return
   const attempt = store.invalidAttempts.find((a) => a.word === word)
@@ -107,6 +108,7 @@ onShow(() => {
 })
 
 async function onUseItem(itemId: string) {
+  if (store.settling) return
   const cfg = itemConfigs.value.find((i) => i.id === itemId)
   if (cfg && isItemDisabled(cfg)) {
     uni.showToast({ title: '道具不可用', icon: 'none' })
@@ -195,7 +197,9 @@ watch(
 
 // 进入页面确保对局进行中（支持 闯关/每日/好友 参数）
 onShow(async () => {
-  if (store.phase === 'playing') return
+  // 结算中/对局进行中不重开；仅「结算失败」的 finished 保留页面重试入口。
+  if (store.settling || store.phase === 'playing') return
+  if (store.phase === 'finished' && store.settlementError) return
   const pages = getCurrentPages()
   const currentPage = pages[pages.length - 1] as
     | { options?: { levelId?: string; challengeId?: string; daily?: string } }
@@ -226,6 +230,10 @@ onShow(async () => {
 
 // 拦截返回：对局进行中弹窗确认，确认后结束对局并结算
 onBackPress(() => {
+  if (store.settling) {
+    uni.showToast({ title: '结算中，请稍候', icon: 'none' })
+    return true
+  }
   if (store.phase === 'playing') {
     uni.showModal({
       title: '结束当前对局',
@@ -252,7 +260,7 @@ onUnload(() => {
 watch(
   () => store.phase,
   (p) => {
-    if (p === 'finished') {
+    if (p === 'finished' && !store.settlementError) {
       uni.redirectTo({ url: '/pages/Result/index' })
     }
   },
@@ -270,6 +278,10 @@ function onSubmit() {
 }
 function onClear() {
   store.clearSelection()
+}
+
+function onRetrySettlement() {
+  void store.retrySettlement()
 }
 
 // 已找到词的格子集合（轻微高亮）
@@ -417,6 +429,10 @@ watch(
     <view v-if="store.errorMsg" class="error-banner">
       <text>{{ store.errorMsg }}</text>
     </view>
+    <view v-if="store.settlementError" class="settle-error">
+      <text>{{ store.settlementError }}</text>
+      <view class="settle-retry" @tap="onRetrySettlement">{{ store.settling ? '结算中…' : '重试结算' }}</view>
+    </view>
     <view v-if="store.dailyMode" class="mode-banner daily-banner">
       <text>每日挑战 · {{ store.dailyDate }}</text>
     </view>
@@ -523,6 +539,29 @@ watch(
 }
 .game-fail {
   background: #f8d8d8;
+}
+.settle-error {
+  width: 680rpx;
+  margin: 20rpx auto 0;
+  padding: 20rpx;
+  background: #fff3e0;
+  border: 2rpx solid #ff7043;
+  border-radius: 12rpx;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  font-size: 24rpx;
+  color: #d94a4a;
+}
+.settle-retry {
+  flex: none;
+  padding: 10rpx 24rpx;
+  background: #ff7043;
+  color: #fff;
+  border-radius: 20rpx;
+  font-size: 24rpx;
 }
 .error-banner {
   width: 620rpx;

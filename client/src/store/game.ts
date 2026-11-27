@@ -31,6 +31,7 @@ interface PendingWord {
 
 export const useGameStore = defineStore('game', () => {
   const phase = ref<GamePhase>('idle')
+  const settling = ref(false)
   const matchSessionId = ref<string>('')
   const grid = ref<string[][]>([])
   const selectedCells = ref<CellPos[]>([])
@@ -60,6 +61,7 @@ export const useGameStore = defineStore('game', () => {
   }
   const loading = ref(false)
   const errorMsg = ref<string | null>(null)
+  const settlementError = ref<string | null>(null)
   const combo = ref(0)
   const comboBonus = ref(0)
   const comboScore = ref(0)
@@ -220,6 +222,8 @@ export const useGameStore = defineStore('game', () => {
     lastFloatScore.value = null
     lastFoundRarity.value = null
     errorMsg.value = null
+    settlementError.value = null
+    settling.value = false
     combo.value = 0
     comboBonus.value = 0
     comboScore.value = 0
@@ -365,12 +369,12 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function selectCell(cell: CellPos) {
-    if (phase.value !== 'playing') return
+    if (phase.value !== 'playing' || settling.value) return
     selectedCells.value.push(cell)
   }
 
   function retreat() {
-    if (phase.value !== 'playing') return
+    if (phase.value !== 'playing' || settling.value) return
     selectedCells.value.pop()
   }
 
@@ -380,7 +384,7 @@ export const useGameStore = defineStore('game', () => {
 
   /** WebSocket 提词：优先 WS，WS 未连接/超时回退 HTTP，保证每日/好友等同体验 */
   async function submitSelection() {
-    if (phase.value !== 'playing') return
+    if (phase.value !== 'playing' || settling.value) return
     const cells = [...selectedCells.value]
     const word = currentWord.value
     selectedCells.value = []
@@ -658,8 +662,9 @@ export const useGameStore = defineStore('game', () => {
 
   /** 结束对局：闯关/每日/好友/自由 分流（迭代7） */
   async function endGame() {
+    if (settling.value) return
+    settling.value = true
     clearTimer()
-    phase.value = 'finished'
     try {
       if (levelMode.value) {
         const res = await submitLevelApi(matchSessionId.value)
@@ -725,9 +730,22 @@ export const useGameStore = defineStore('game', () => {
           rarity: f.rarity as Rarity,
         }))
       }
+      settlementError.value = null
+      phase.value = 'finished'
     } catch (e) {
       console.error('endGame failed', e)
+      settlementError.value = '结算失败，请检查网络后重试'
+      phase.value = 'finished'
+    } finally {
+      settling.value = false
     }
+  }
+
+  /** 结算失败后重试；切回 idle 以让页面 watch 在成功时重新触发跳转。 */
+  async function retrySettlement(): Promise<void> {
+    if (settling.value) return
+    phase.value = 'idle'
+    await endGame()
   }
 
   function restart() {
@@ -753,6 +771,7 @@ export const useGameStore = defineStore('game', () => {
 
   /** 离开对局页清理：未结算时重置（再次进入重新开始），已结算保留数据给结算页 */
   function abandon() {
+    if (settling.value) return
     clearTimer()
     const shouldClear =
       phase.value === 'playing' ||
@@ -838,6 +857,7 @@ export const useGameStore = defineStore('game', () => {
 
   return {
     phase,
+    settling,
     matchSessionId,
     grid,
     selectedCells,
@@ -854,6 +874,7 @@ export const useGameStore = defineStore('game', () => {
     isInvalidListed,
     loading,
     errorMsg,
+    settlementError,
     combo,
     comboBonus,
     comboScore,
@@ -907,6 +928,7 @@ export const useGameStore = defineStore('game', () => {
     clearSelection,
     submitSelection,
     endGame,
+    retrySettlement,
     restart,
     abandon,
     resetMatch,
