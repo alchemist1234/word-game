@@ -614,7 +614,8 @@ export class GameService {
           userId,
           result,
         )
-        await this.outboxService.dispatchNow()
+        // 结算响应不等待 outbox 处理；dispatchNow 内部已捕获并记录错误。
+        void this.outboxService.dispatchNow()
       } catch (error) {
         this.logger.warn(
           `settlement outbox enqueue/dispatch failed: ${(error as Error).message}`,
@@ -635,15 +636,19 @@ export class GameService {
     userId: number,
     words: Array<{ word: string; rarity: string }>,
   ): Promise<void> {
+    if (words.length === 0) return
+    const unique = new Map<string, string>()
     for (const word of words) {
-      await manager.query(
-        `INSERT INTO user_found_words (user_id, word, rarity, found_count, first_found_at)
-         VALUES ($1, $2, $3, 1, NOW())
-         ON CONFLICT (user_id, word)
-         DO UPDATE SET found_count = user_found_words.found_count + 1`,
-        [userId, word.word, word.rarity],
-      )
+      if (!unique.has(word.word)) unique.set(word.word, word.rarity)
     }
+    await manager.query(
+      `INSERT INTO user_found_words (user_id, word, rarity, found_count, first_found_at)
+       SELECT $1::bigint, item.word, item.rarity, 1, NOW()
+       FROM UNNEST($2::text[], $3::text[]) AS item(word, rarity)
+       ON CONFLICT (user_id, word)
+       DO UPDATE SET found_count = user_found_words.found_count + 1`,
+      [userId, [...unique.keys()], [...unique.values()]],
+    )
   }
 
   private getUnfoundWords(
