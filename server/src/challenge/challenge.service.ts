@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject, Logger } from '@nestjs/common'
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
-import { DataSource, Repository } from 'typeorm'
+import { DataSource, In, Repository } from 'typeorm'
 import Redis from 'ioredis'
 import { v4 as uuidv4 } from 'uuid'
 import { REDIS_TOKEN } from '../common/redis.module'
@@ -70,7 +70,7 @@ export class ChallengeService {
       duration: 180,
       challengerId: userId,
       challengerScore: score,
-      challengerNickname: user?.nickname ?? `玩家${userId}`,
+      challengerNickname: this.nicknameOf(userId, user?.nickname),
       attempts: 0,
       bestScore: 0,
       bestUserId: null,
@@ -93,7 +93,7 @@ export class ChallengeService {
     let bestNickname: string | null = null
     if (ch.bestUserId) {
       const u = await this.userRepo.findOne({ where: { id: Number(ch.bestUserId) } })
-      bestNickname = u?.nickname ?? `玩家${ch.bestUserId}`
+      bestNickname = this.nicknameOf(Number(ch.bestUserId), u?.nickname)
     }
     let myBest: number | null = null
     let beat = false
@@ -112,7 +112,7 @@ export class ChallengeService {
       duration: ch.duration,
       challenger: {
         userId: Number(ch.challengerId),
-        nickname: ch.challengerNickname ?? `玩家${ch.challengerId}`,
+        nickname: this.nicknameOf(Number(ch.challengerId), ch.challengerNickname),
         score: ch.challengerScore,
       },
       stats: {
@@ -153,7 +153,7 @@ export class ChallengeService {
       size: res.size,
       duration: res.duration,
       challenger: {
-        nickname: ch.challengerNickname ?? `玩家${ch.challengerId}`,
+        nickname: this.nicknameOf(Number(ch.challengerId), ch.challengerNickname),
         score: ch.challengerScore,
       },
     }
@@ -240,11 +240,15 @@ export class ChallengeService {
       },
       challenger: {
         nickname:
-          challenge.challengerNickname ?? `玩家${challenge.challengerId}`,
+          this.nicknameOf(Number(challenge.challengerId), challenge.challengerNickname),
         score: challenge.challengerScore,
       },
       rank,
     }
+  }
+
+  private nicknameOf(userId: number, nickname?: string | null): string {
+    return nickname?.trim() || `玩家${userId}`
   }
 
   private async getRank(challengeId: string, score: number): Promise<number> {
@@ -271,24 +275,35 @@ export class ChallengeService {
       where: { challengerId: userId },
       order: { createdAt: 'DESC' },
     })
-    const challenges = await Promise.all(
-      list.map(async (ch) => {
-        let bestNickname: string | null = null
-        if (ch.bestUserId) {
-          const u = await this.userRepo.findOne({ where: { id: Number(ch.bestUserId) } })
-          bestNickname = u?.nickname ?? `玩家${ch.bestUserId}`
-        }
-        return {
-          challengeId: ch.id,
-          createdAt: ch.createdAt.toISOString(),
-          challengerScore: ch.challengerScore,
-          attemptCount: ch.attempts,
-          bestScore: ch.bestScore,
-          bestNickname,
-          beaten: ch.bestScore > ch.challengerScore,
-        }
-      }),
+    const bestIds = [
+      ...new Set(
+        list
+          .map((ch) => (ch.bestUserId ? Number(ch.bestUserId) : null))
+          .filter((id): id is number => id !== null),
+      ),
+    ]
+    const bestUsers = bestIds.length > 0
+      ? await this.userRepo.find({ where: { id: In(bestIds) } })
+      : []
+    const bestUserMap = new Map(
+      bestUsers.map((user) => [Number(user.id), user]),
     )
+    const challenges = list.map((ch) => {
+      const bestUserId = ch.bestUserId ? Number(ch.bestUserId) : null
+      const bestNickname =
+        bestUserId !== null
+          ? this.nicknameOf(bestUserId, bestUserMap.get(bestUserId)?.nickname)
+          : null
+      return {
+        challengeId: ch.id,
+        createdAt: ch.createdAt.toISOString(),
+        challengerScore: ch.challengerScore,
+        attemptCount: ch.attempts,
+        bestScore: ch.bestScore,
+        bestNickname,
+        beaten: ch.bestScore > ch.challengerScore,
+      }
+    })
     return { challenges }
   }
 }
