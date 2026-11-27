@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject } from '@nestjs/common'
-import { InjectRepository } from '@nestjs/typeorm'
-import { Repository } from 'typeorm'
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException, Inject, Logger } from '@nestjs/common'
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm'
+import { DataSource, Repository } from 'typeorm'
 import Redis from 'ioredis'
 import { v4 as uuidv4 } from 'uuid'
 import { REDIS_TOKEN } from '../common/redis.module'
@@ -10,8 +10,23 @@ import { ChallengeEntity } from './challenge.entity'
 import { ChallengeAttemptEntity } from './challenge-attempt.entity'
 import { AchievementService } from '../achievement/achievement.service'
 
+export interface ChallengeSubmitResponse {
+  saved: boolean
+  beat: boolean
+  my: {
+    score: number
+    maxCombo: number
+    foundCount: number
+    foundWords: Array<{ word: string; score: number; rarity: string }>
+  }
+  challenger: { nickname: string; score: number }
+  rank: number
+}
+
 @Injectable()
 export class ChallengeService {
+  private readonly logger = new Logger(ChallengeService.name)
+
   constructor(
     private readonly gameService: GameService,
     @Inject(REDIS_TOKEN) private readonly redis: Redis,
@@ -21,6 +36,8 @@ export class ChallengeService {
     private readonly attemptRepo: Repository<ChallengeAttemptEntity>,
     @InjectRepository(UserEntity)
     private readonly userRepo: Repository<UserEntity>,
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
     private readonly achievementService: AchievementService,
   ) {}
 
@@ -146,13 +163,7 @@ export class ChallengeService {
     challengeId: string,
     userId: number,
     matchSessionId: string,
-  ): Promise<{
-    saved: boolean
-    beat: boolean
-    my: { score: number; maxCombo: number; foundCount: number; foundWords: Array<{ word: string; score: number; rarity: string }> }
-    challenger: { nickname: string; score: number }
-    rank: number
-  }> {
+  ): Promise<ChallengeSubmitResponse> {
     const ch = await this.challengeRepo.findOne({ where: { id: challengeId } })
     if (!ch) throw new NotFoundException('挑战不存在')
     const session = await this.redis.hgetall(`match_session:${matchSessionId}`)
@@ -162,62 +173,75 @@ export class ChallengeService {
     if (session.gridUuid !== ch.gridSeed) {
       throw new BadRequestException('网格不匹配')
     }
-    // 幂等
-    const existing = await this.attemptRepo.findOne({
-      where: { challengeId, matchSessionId },
-    })
-    if (existing) {
-      const rank = await this.getRank(challengeId, existing.score)
-      return {
-        saved: true,
-        beat: existing.beat,
-        my: {
-          score: existing.score,
-          maxCombo: existing.maxCombo,
-          foundCount: existing.foundCount,
-          foundWords: [],
-        },
-        challenger: {
-          nickname: ch.challengerNickname ?? `玩家${ch.challengerId}`,
-          score: ch.challengerScore,
-        },
-        rank,
-      }
-    }
-
     const result = await this.gameService.endGame(userId, matchSessionId)
-    const beat = result.score > ch.challengerScore
-    const attempt = this.attemptRepo.create({
-      challengeId,
-      userId,
-      matchSessionId,
-      score: result.score,
-      maxCombo: result.maxCombo,
-      foundCount: result.foundWords.length,
-      beat,
-    })
-    await this.attemptRepo.save(attempt)
-    // update challenge stats
-    ch.attempts += 1
-    if (result.score > ch.bestScore) {
-      ch.bestScore = result.score
-      ch.bestUserId = userId
-    }
-    await this.challengeRepo.save(ch)
-    await this.achievementService.check(userId, 'challenge', { count: 1 })
-    const rank = await this.getRank(challengeId, result.score)
-    return {
-      saved: true,
-      beat,
-      my: {
+    const saved = await this.dataSource.transaction(async (manager) => {
+      // 同一挑战的 attempts / bestScore 必须串行更新，避免并发提交丢计数。
+      const locked = await manager.findOne(ChallengeEntity, {
+        where: { id: challengeId },
+        lock: { mode: 'pessimistic_write' },
+      })
+      if (!locked) throw new NotFoundException('挑战不存在')
+      const existing = await manager.findOne(ChallengeAttemptEntity, {
+        where: { challengeId, matchSessionId },
+      })
+      if (existing) {
+        return { attempt: existing, challenge: locked, created: false }
+      }
+      const beat = result.score > locked.challengerScore
+      const entity = manager.create(ChallengeAttemptEntity, {
+        challengeId,
+        userId,
+        matchSessionId,
         score: result.score,
         maxCombo: result.maxCombo,
         foundCount: result.foundWords.length,
-        foundWords: result.foundWords,
+        beat,
+      })
+      const savedAttempt = await manager.save(entity)
+      locked.attempts += 1
+      if (result.score > locked.bestScore) {
+        locked.bestScore = result.score
+        locked.bestUserId = userId
+      }
+      await manager.save(locked)
+      return { attempt: savedAttempt, challenge: locked, created: true }
+    })
+    // 成就检查本身幂等；即使事务已落库，重试也应能补齐奖励。
+    try {
+      await this.achievementService.check(userId, 'challenge', { count: 1 })
+    } catch (error) {
+      this.logger.warn(
+        `challenge achievement check failed for ${userId}: ${(error as Error).message}`,
+      )
+    }
+    const rank = await this.getRank(challengeId, saved.attempt.score)
+    return this.buildSubmitResponse(
+      saved.attempt,
+      saved.challenge,
+      saved.created ? result.foundWords : [],
+      rank,
+    )
+  }
+
+  private buildSubmitResponse(
+    attempt: ChallengeAttemptEntity,
+    challenge: ChallengeEntity,
+    foundWords: Array<{ word: string; score: number; rarity: string }>,
+    rank: number,
+  ): ChallengeSubmitResponse {
+    return {
+      saved: true,
+      beat: attempt.beat,
+      my: {
+        score: attempt.score,
+        maxCombo: attempt.maxCombo,
+        foundCount: attempt.foundCount,
+        foundWords,
       },
       challenger: {
-        nickname: ch.challengerNickname ?? `玩家${ch.challengerId}`,
-        score: ch.challengerScore,
+        nickname:
+          challenge.challengerNickname ?? `玩家${challenge.challengerId}`,
+        score: challenge.challengerScore,
       },
       rank,
     }
