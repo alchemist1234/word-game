@@ -70,6 +70,42 @@ describe('PokedexService', () => {
     expect(result.groups?.every((group) => group.words.length === 1)).toBe(true)
   })
 
+  it('分页返回当前页、总量与 hasMore', async () => {
+    const words = ['一', '二', '三', '四', '五']
+    const { service } = createService(
+      words.map((word) => foundWord(word, 'common')),
+      words.map((word) => dictionaryWord(word, 'common')),
+    )
+    const second = await service.getPokedex(1, { page: 2, pageSize: 2 })
+    expect(second.words).toHaveLength(2)
+    expect(second.page).toBe(2)
+    expect(second.pageSize).toBe(2)
+    expect(second.filtered).toBe(5)
+    expect(second.collected).toBe(5)
+    expect(second.hasMore).toBe(true)
+
+    const last = await service.getPokedex(1, { page: 3, pageSize: 2 })
+    expect(last.words).toHaveLength(1)
+    expect(last.hasMore).toBe(false)
+  })
+
+  it('分组分页时 count 为全量、words 为当前页', async () => {
+    const words = ['一', '二', '三', '四', '五']
+    const { service } = createService(
+      words.map((word) => foundWord(word, 'common')),
+      words.map((word) => dictionaryWord(word, 'common')),
+    )
+    const result = await service.getPokedex(1, {
+      groupBy: 'rarity',
+      page: 2,
+      pageSize: 2,
+    })
+    expect(result.words).toEqual([])
+    expect(result.groups).toHaveLength(1)
+    expect(result.groups?.[0].count).toBe(5)
+    expect(result.groups?.[0].words).toHaveLength(2)
+  })
+
   it('词库缺失的历史词降级为无释义，不触发全表加载', async () => {
     const { service, dictRepo } = createService(
       [foundWord('旧词', 'normal')],

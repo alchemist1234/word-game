@@ -3,13 +3,14 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
 import { UserFoundWordEntity } from '../user/user-found-word.entity'
 import { DictionaryEntity } from '../dictionary/dictionary.entity'
-
-const RARITY_ORDER: Record<string, number> = {
-  idiom: 0,
-  rare: 1,
-  normal: 2,
-  common: 3,
-}
+import {
+  DEFAULT_PAGE_SIZE,
+  MAX_PAGE_SIZE,
+  RARITY_ORDER,
+  UNKNOWN_RARITY_RANK,
+} from './constants'
+import type { GetPokedexQueryDto } from './dto'
+import type { Rarity } from '../grid-gen/types'
 
 const POKEDEX_TITLES = [
   { threshold: 100, title: '初识字海' },
@@ -29,7 +30,7 @@ export class PokedexService {
 
   async getPokedex(
     userId: number,
-    query?: { groupBy?: string; rarity?: string; tag?: string },
+    query?: Partial<GetPokedexQueryDto>,
   ): Promise<{
     words: Array<{
       word: string
@@ -42,6 +43,10 @@ export class PokedexService {
     }>
     total: number
     collected: number
+    filtered: number
+    page: number
+    pageSize: number
+    hasMore: boolean
     groups?: Array<{
       key: string
       count: number
@@ -57,10 +62,15 @@ export class PokedexService {
     }>
   }> {
     const words = await this.foundWordRepo.find({ where: { userId } })
-    words.sort(
-      (a, b) =>
-        (RARITY_ORDER[a.rarity] ?? 9) - (RARITY_ORDER[b.rarity] ?? 9),
-    )
+    words.sort((a, b) => {
+      const rarityDiff =
+        (RARITY_ORDER[a.rarity as Rarity] ?? UNKNOWN_RARITY_RANK) -
+        (RARITY_ORDER[b.rarity as Rarity] ?? UNKNOWN_RARITY_RANK)
+      if (rarityDiff !== 0) return rarityDiff
+      if (a.word < b.word) return -1
+      if (a.word > b.word) return 1
+      return 0
+    })
     const total = await this.dictRepo.count()
     // enrich with meaning/tags/length from dictionary
     const dictMap = new Map<string, DictionaryEntity>()
@@ -88,26 +98,80 @@ export class PokedexService {
     if (query?.rarity) enriched = enriched.filter((w) => w.rarity === query.rarity)
     if (query?.tag) enriched = enriched.filter((w) => (w.tags ?? []).includes(query.tag!))
 
+    const parsedPageSize = Number(query?.pageSize)
+    const pageSize = Math.min(
+      MAX_PAGE_SIZE,
+      Math.max(
+        1,
+        Number.isInteger(parsedPageSize) && parsedPageSize > 0
+          ? parsedPageSize
+          : DEFAULT_PAGE_SIZE,
+      ),
+    )
+    const filtered = enriched.length
+    const totalPages = Math.max(1, Math.ceil(filtered / pageSize))
+    const parsedPage = Number(query?.page)
+    const page = Math.min(
+      totalPages,
+      Math.max(
+        1,
+        Number.isInteger(parsedPage) && parsedPage > 0 ? parsedPage : 1,
+      ),
+    )
+    const start = (page - 1) * pageSize
+    const pageWords = enriched.slice(start, start + pageSize)
+    const hasMore = start + pageSize < filtered
+
     type EnrichedWord = (typeof enriched)[number]
-    let groups: Array<{ key: string; count: number; words: EnrichedWord[] }> | undefined
+    let groups:
+      | Array<{ key: string; count: number; words: EnrichedWord[] }>
+      | undefined
     if (query?.groupBy) {
-      const map = new Map<string, EnrichedWord[]>()
-      for (const w of enriched) {
-        const keys = query.groupBy === 'tag'
-          ? (w.tags && w.tags.length > 0 ? w.tags : ['其他'])
-          : [query.groupBy === 'length' ? String(w.length ?? w.word.length) : w.rarity]
-        for (const key of keys) {
-          if (!map.has(key)) map.set(key, [])
-          map.get(key)!.push(w)
+      const groupBy = query.groupBy
+      const groupKeysOf = (word: EnrichedWord): string[] => {
+        if (groupBy === 'tag') {
+          return word.tags && word.tags.length > 0 ? word.tags : ['其他']
+        }
+        if (groupBy === 'length') {
+          return [String(word.length ?? word.word.length)]
+        }
+        return [word.rarity]
+      }
+      const buildGroupMap = (list: EnrichedWord[]): Map<string, EnrichedWord[]> => {
+        const map = new Map<string, EnrichedWord[]>()
+        for (const word of list) {
+          for (const key of groupKeysOf(word)) {
+            const bucket = map.get(key)
+            if (bucket) bucket.push(word)
+            else map.set(key, [word])
+          }
+        }
+        return map
+      }
+      const fullCounts = new Map<string, number>()
+      for (const word of enriched) {
+        for (const key of groupKeysOf(word)) {
+          fullCounts.set(key, (fullCounts.get(key) ?? 0) + 1)
         }
       }
-      groups = [...map.entries()].map(([key, ws]) => ({ key, count: ws.length, words: ws }))
+      const pageMap = buildGroupMap(pageWords)
+      groups = [...fullCounts.entries()]
+        .map(([key, count]) => ({
+          key,
+          count,
+          words: pageMap.get(key) ?? [],
+        }))
+        .filter((group) => group.words.length > 0)
     }
     return {
-      // 分组时 groups 已包含全部词，不再重复下发 words，减少大图鉴响应体积。
-      words: groups ? [] : enriched,
+      // 分组时只下发当前页的分组词，count 仍为全量分组数。
+      words: groups ? [] : pageWords,
       total,
       collected: words.length,
+      filtered,
+      page,
+      pageSize,
+      hasMore,
       ...(groups ? { groups } : {}),
     }
   }

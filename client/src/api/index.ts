@@ -211,14 +211,30 @@ export interface PokedexResponse {
   words: Array<{ word: string; rarity: string; foundCount: number; firstFoundAt: string; meaning?: string | null; tags?: string[]; length?: number }>
   total: number
   collected: number
+  filtered: number
+  page: number
+  pageSize: number
+  hasMore: boolean
   groups?: Array<{ key: string; count: number; words: PokedexResponse['words'] }>
 }
 
-export async function fetchPokedex(query?: { groupBy?: string; rarity?: string; tag?: string }): Promise<PokedexResponse> {
+export async function fetchPokedex(query?: {
+  groupBy?: string
+  rarity?: string
+  tag?: string
+  page?: number
+  pageSize?: number
+}): Promise<PokedexResponse> {
   const qs = new URLSearchParams()
   if (query?.groupBy) qs.set('groupBy', query.groupBy)
   if (query?.rarity) qs.set('rarity', query.rarity)
   if (query?.tag) qs.set('tag', query.tag)
+  if (query?.page !== undefined && query.page !== null) {
+    qs.set('page', String(query.page))
+  }
+  if (query?.pageSize !== undefined && query.pageSize !== null) {
+    qs.set('pageSize', String(query.pageSize))
+  }
   const suffix = qs.toString() ? `?${qs.toString()}` : ''
   const res = await request(`/pokedex${suffix}`)
   return readJson(res, '获取图鉴失败')

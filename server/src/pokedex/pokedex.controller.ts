@@ -1,6 +1,7 @@
 import { Controller, Get, Req, UseGuards, Query } from '@nestjs/common'
 import { PokedexService } from './pokedex.service'
 import { JwtAuthGuard } from '../auth/jwt.guard'
+import { GetPokedexQueryDto } from './dto'
 
 @Controller('pokedex')
 @UseGuards(JwtAuthGuard)
@@ -10,11 +11,9 @@ export class PokedexController {
   @Get()
   get(
     @Req() req: { user: { userId: number } },
-    @Query('groupBy') groupBy?: string,
-    @Query('rarity') rarity?: string,
-    @Query('tag') tag?: string,
+    @Query() query: GetPokedexQueryDto,
   ) {
-    return this.pokedexService.getPokedex(req.user.userId, { groupBy, rarity, tag })
+    return this.pokedexService.getPokedex(req.user.userId, query)
   }
 
   @Get('titles')

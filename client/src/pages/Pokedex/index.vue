@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { fetchPokedex, fetchPokedexTitles, type PokedexResponse } from '../../api'
 import { rarityLabel } from '../../core/rarity'
+import { mergePokedex } from '../../core/pokedex'
 
 type PokedexWord = PokedexResponse['words'][number]
 
@@ -11,45 +12,65 @@ const loading = ref(true)
 const errorMsg = ref('')
 let loadSeq = 0
 const groupBy = ref<'rarity' | 'length' | 'tag'>('rarity')
+const page = ref(1)
+const hasMore = ref(false)
+const loadingMore = ref(false)
 const titles = ref<Array<{ threshold: number; title: string; unlocked: boolean }>>([])
-const collected = ref(0)
-const isEmpty = computed(() => {
-  const value = data.value
-  if (!value) return true
-  return value.groups
-    ? value.groups.length === 0
-    : value.words.length === 0
-})
+const isEmpty = computed(() => (data.value?.collected ?? 0) === 0)
 
-async function load() {
+async function load(reset = true): Promise<void> {
+  if (!reset && (loadingMore.value || !hasMore.value)) return
   const seq = ++loadSeq
-  loading.value = true
-  errorMsg.value = ''
+  const nextPage = reset ? 1 : page.value + 1
+  if (reset) {
+    loading.value = true
+    errorMsg.value = ''
+  } else {
+    loadingMore.value = true
+  }
   try {
-    const [pokedex, titleInfo] = await Promise.allSettled([
-      fetchPokedex(groupBy.value ? { groupBy: groupBy.value } : undefined),
-      fetchPokedexTitles(),
+    const [pokedexResult, titlesResult] = await Promise.allSettled([
+      fetchPokedex({
+        groupBy: groupBy.value,
+        page: nextPage,
+      }),
+      reset ? fetchPokedexTitles() : Promise.resolve(null),
     ])
     if (seq !== loadSeq) return
-    if (pokedex.status === 'fulfilled') data.value = pokedex.value
-    else {
+    if (pokedexResult.status === 'fulfilled') {
+      if (reset) data.value = pokedexResult.value
+      else data.value = mergePokedex(data.value, pokedexResult.value)
+      page.value = pokedexResult.value.page
+      hasMore.value = pokedexResult.value.hasMore
+    } else if (reset) {
       errorMsg.value = '图鉴加载失败，请稍后重试'
-      console.error('fetchPokedex', pokedex.reason)
-    }
-    if (titleInfo.status === 'fulfilled') {
-      titles.value = titleInfo.value.titles
-      collected.value = titleInfo.value.collected
+      console.error('fetchPokedex', pokedexResult.reason)
     } else {
-      console.error('fetchPokedexTitles', titleInfo.reason)
+      uni.showToast({ title: '加载更多失败，请重试', icon: 'none' })
+    }
+    if (titlesResult.status === 'fulfilled' && titlesResult.value) {
+      titles.value = titlesResult.value.titles
+    } else if (titlesResult.status === 'rejected') {
+      console.error('fetchPokedexTitles', titlesResult.reason)
     }
   } finally {
-    if (seq === loadSeq) loading.value = false
+    if (seq === loadSeq) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
+}
+
+function loadMore(): void {
+  if (!hasMore.value || loading.value || loadingMore.value) return
+  void load(false)
 }
 
 function switchGroup(g: 'rarity' | 'length' | 'tag') {
   groupBy.value = g
-  load()
+  page.value = 1
+  hasMore.value = false
+  void load(true)
 }
 
 function onWord(w: PokedexWord) {
@@ -61,7 +82,9 @@ function onWord(w: PokedexWord) {
   })
 }
 
-onShow(load)
+onShow(() => {
+  void load(true)
+})
 </script>
 
 <template>
@@ -111,6 +134,10 @@ onShow(load)
       <view v-if="isEmpty" class="empty">
         <text>还没有收集到任何词，去闯关吧！</text>
       </view>
+      <view v-else-if="hasMore" class="load-more" @tap="loadMore">
+        <text>{{ loadingMore ? '加载中...' : '加载更多' }}</text>
+      </view>
+      <view v-else class="load-end"><text>已全部加载</text></view>
     </scroll-view>
     <view v-else class="loading">加载中...</view>
   </view>
@@ -139,4 +166,6 @@ onShow(load)
 .empty { text-align: center; padding: 80rpx; color: #b0a090; }
 .loading { text-align: center; padding: 80rpx; color: #b0a090; }
 .error { text-align: center; padding: 80rpx; color: #d94a4a; }
+.load-more { margin: 24rpx 0; padding: 20rpx; text-align: center; background: #fff; border: 1rpx solid #d4c8b8; border-radius: 12rpx; color: #4a90d9; font-size: 26rpx; }
+.load-end { padding: 24rpx 0; text-align: center; color: #b0a090; font-size: 22rpx; }
 </style>
