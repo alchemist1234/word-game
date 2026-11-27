@@ -25,6 +25,9 @@
 | `doc/迭代3-详细设计.md` | 迭代3的连击系统、难度校准、连击UI、结算页、音效 | 改迭代3代码前必读 |
 | `doc/迭代4-详细设计.md` | 迭代4的用户认证(JWT)、闯关(关卡/目标/星级/进度)、图鉴雏形 | 改迭代4代码前必读 |
 | `doc/迭代5-详细设计.md` | 迭代5的划词判定优化(WebSocket+内存索引)、Boss关(高目标)、6×6、第4-6章扩容 | 改迭代5代码前必读 |
+| `doc/运营管理端-详细设计.md` | 运营管理端范围/分期(P0-P3)/验收标准 | 改管理端前必读 |
+| `doc/运营管理端-技术设计.md` | 管理端 P0 架构/数据模型/接口契约/部署 | 实现管理端接口前必读 |
+| `doc/运营管理端-实施记录.md` | 管理端 P0 已完成项、实现决策、启动与验收 | 管理端运维/继续迭代 |
 
 
 ---
@@ -52,8 +55,14 @@
 ```
 word-game/
 ├── AGENTS.md                # 本文件
-├── doc/                     # 设计文档（GDD + 迭代计划 + 详细设计）
+├── doc/                     # 设计文档（GDD + 迭代计划 + 详细设计 + 管理端）
 ├── docker-compose.yml       # 本地 PG + Redis（镜像走 DaoCloud 加速）
+├── admin/                   # 运营管理端 SPA（P0 审核闭环，独立构建，base /admin/）
+│   └── src/
+│       ├── router/index.ts  # createWebHistory('/admin/') + 权限守卫
+│       ├── stores/auth.ts   # sessionStorage token + 权限码
+│       ├── api/             # fetch 封装 + /api/admin 契约
+│       └── pages/           # Login/Dashboard/WordApply*/Dictionary/SensitiveWords/AdminUsers/AuditLogs
 ├── client/                  # uni-app 前端（H5 + 微信小程序）
 │   ├── vite.config.ts       # 构建配置 + H5 代理 /api -> :3000
 │   ├── vitest.config.ts     # 独立单测配置
@@ -74,7 +83,10 @@ word-game/
     │   ├── grid-pool/       # 网格池（Redis + PG + cron 补充）
     │   ├── game/            # game API（grid/word/end）+ check.ts 提词校验/计分
     │   ├── common/          # config + redis module
-    │   └── scripts/import-dict.ts  # 词库导入（@node-rs/jieba）
+    │   ├── sensitive-word/  # 敏感词内存索引（DB 为准，管理端维护）
+    │   ├── admin/           # ★ 运营管理端 API（/api/admin，独立 JWT/Guard/审计）
+    │   ├── migrations/      # TypeORM migration（0007 AdminFoundation）
+    │   └── scripts/         # import-dict / create-admin
     └── package.json
 ```
 
@@ -95,7 +107,10 @@ cd server
 npm install --legacy-peer-deps        # typeorm 的 ioredis peerOptional 冲突
 npx ts-node src/scripts/import-dict.ts # 导入词库 5500 词到 PG（仅首次）
 npm run start:dev                      # 启动后端（:3000）
-npm test                               # 后端单测（jest，26 个）
+npm test                               # 后端单测（jest）
+npm run admin:create -- --username admin --role super_admin  # 一次性创建管理员（密码交互输入）
+npm run migration:run                  # 应用 migration（含 0007 AdminFoundation）
+npm run schema:log                     # 期望无输出
 
 # 前端（client/）
 cd client
@@ -103,6 +118,13 @@ npm run dev:h5           # H5 开发（:5173，/api 代理到 :3000）
 npm run dev:mp-weixin    # 微信小程序
 npm run build:h5         # 构建 H5
 npm run build:mp-weixin  # 构建微信小程序
+
+# 运营管理端（admin/，Vue3 + Vite + Element Plus）
+cd admin
+npm install                 # 首次
+npm run dev                 # http://localhost:5174/admin/（/api 代理 :3000）
+npm run typecheck           # vue-tsc
+npm run build               # 产物 admin/dist（部署到 /admin/）
 ```
 
 > 启动顺序：docker compose up → 导入词库 → 后端 → 前端。词库仅需导入一次。
