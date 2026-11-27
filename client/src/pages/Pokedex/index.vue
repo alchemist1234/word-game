@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { fetchPokedex, fetchPokedexTitles, type PokedexResponse } from '../../api'
 
@@ -11,19 +11,34 @@ type PokedexWord = PokedexResponse['words'][number]
 
 const data = ref<PokedexResponse | null>(null)
 const loading = ref(true)
+const errorMsg = ref('')
+let loadSeq = 0
 const groupBy = ref<'rarity' | 'length' | 'tag'>('rarity')
 const titles = ref<Array<{ threshold: number; title: string; unlocked: boolean }>>([])
 const collected = ref(0)
+const isEmpty = computed(() => {
+  const value = data.value
+  if (!value) return true
+  return value.groups
+    ? value.groups.length === 0
+    : value.words.length === 0
+})
 
 async function load() {
+  const seq = ++loadSeq
   loading.value = true
+  errorMsg.value = ''
   try {
     const [pokedex, titleInfo] = await Promise.allSettled([
       fetchPokedex(groupBy.value ? { groupBy: groupBy.value } : undefined),
       fetchPokedexTitles(),
     ])
+    if (seq !== loadSeq) return
     if (pokedex.status === 'fulfilled') data.value = pokedex.value
-    else console.error('fetchPokedex', pokedex.reason)
+    else {
+      errorMsg.value = '图鉴加载失败，请稍后重试'
+      console.error('fetchPokedex', pokedex.reason)
+    }
     if (titleInfo.status === 'fulfilled') {
       titles.value = titleInfo.value.titles
       collected.value = titleInfo.value.collected
@@ -31,7 +46,7 @@ async function load() {
       console.error('fetchPokedexTitles', titleInfo.reason)
     }
   } finally {
-    loading.value = false
+    if (seq === loadSeq) loading.value = false
   }
 }
 
@@ -65,7 +80,8 @@ onShow(load)
       <text class="tab" :class="{ active: groupBy === 'length' }" @tap="switchGroup('length')">字数</text>
       <text class="tab" :class="{ active: groupBy === 'tag' }" @tap="switchGroup('tag')">主题</text>
     </view>
-    <scroll-view v-if="!loading" scroll-y class="word-list">
+    <view v-if="errorMsg" class="error"><text>{{ errorMsg }}</text></view>
+    <scroll-view v-else-if="!loading" scroll-y class="word-list">
       <template v-if="data?.groups">
         <view v-for="g in data.groups" :key="g.key" class="group">
           <text class="group-key">{{ groupBy === 'rarity' ? groupLabel(g.key) : g.key }} ({{ g.count }})</text>
@@ -95,7 +111,7 @@ onShow(load)
           </view>
         </view>
       </template>
-      <view v-if="(data?.words.length ?? 0) === 0" class="empty">
+      <view v-if="isEmpty" class="empty">
         <text>还没有收集到任何词，去闯关吧！</text>
       </view>
     </scroll-view>
@@ -125,4 +141,5 @@ onShow(load)
 .rarity-idiom .word { color: #b8860b; }
 .empty { text-align: center; padding: 80rpx; color: #b0a090; }
 .loading { text-align: center; padding: 80rpx; color: #b0a090; }
+.error { text-align: center; padding: 80rpx; color: #d94a4a; }
 </style>

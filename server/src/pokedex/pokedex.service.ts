@@ -69,13 +69,8 @@ export class PokedexService {
       const dictWords = await this.dictRepo.find({
         where: { word: In(wordValues) },
       })
-      // 若部分历史数据不在 dictionary 中，再补一次全量查询，兼容旧会话。
-      if (dictWords.length < words.length) {
-        const all = await this.dictRepo.find()
-        for (const d of all) dictMap.set(d.word, d)
-      } else {
-        for (const d of dictWords) dictMap.set(d.word, d)
-      }
+      // 不在词库中的历史词按无释义处理，避免一次 miss 触发 2 万行全表加载。
+      for (const d of dictWords) dictMap.set(d.word, d)
     }
     let enriched = words.map((w) => {
       const d = dictMap.get(w.word)
@@ -109,7 +104,8 @@ export class PokedexService {
       groups = [...map.entries()].map(([key, ws]) => ({ key, count: ws.length, words: ws }))
     }
     return {
-      words: enriched,
+      // 分组时 groups 已包含全部词，不再重复下发 words，减少大图鉴响应体积。
+      words: groups ? [] : enriched,
       total,
       collected: words.length,
       ...(groups ? { groups } : {}),
