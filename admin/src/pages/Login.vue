@@ -32,7 +32,6 @@
             autocomplete="current-password"
             placeholder="请输入密码"
             size="large"
-            @keyup.enter="submit"
           />
         </el-form-item>
         <el-alert
@@ -92,6 +91,8 @@ function redirectTarget(): string {
 }
 
 async function submit(): Promise<void> {
+  // 表单隐式提交与重复点击只允许一个请求在处理
+  if (submitting.value) return
   const instance = formRef.value
   if (!instance) return
   try {

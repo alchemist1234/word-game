@@ -2,7 +2,7 @@
   <div v-if="grid && grid.length > 0" class="evidence">
     <div
       class="evidence-grid"
-      :style="{ gridTemplateColumns: `repeat(${grid.length}, minmax(0, 1fr))` }"
+      :style="{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }"
     >
       <div
         v-for="cell in cells"
@@ -40,6 +40,12 @@ interface RenderCell {
   col: number
   char: string
 }
+
+const columnCount = computed(() =>
+  props.grid
+    ? props.grid.reduce((max, row) => Math.max(max, row.length), 0)
+    : 0,
+)
 
 const cells = computed<RenderCell[]>(() => {
   const grid = props.grid

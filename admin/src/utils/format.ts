@@ -56,9 +56,9 @@ export const SOURCE_LABELS: Record<string, string> = {
 }
 
 export const RARITY_LABELS: Record<string, string> = {
-  common: '普通',
-  normal: '常见',
-  rare: '稀有',
+  common: '常见',
+  normal: '一般',
+  rare: '罕见',
   idiom: '成语',
 }
 

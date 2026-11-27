@@ -91,13 +91,23 @@ export const router = createRouter({
   routes,
 })
 
+let handlingUnauthorized = false
+
 setUnauthorizedHandler(() => {
   const auth = useAuthStore()
   auth.logout()
-  if (router.currentRoute.value.name !== 'login') {
-    ElMessage.warning('登录状态已失效，请重新登录')
-    void router.replace({ name: 'login' })
-  }
+  // 首屏常并发多个请求，401 会连续触发：只提示/跳转一次
+  if (handlingUnauthorized) return
+  const current = router.currentRoute.value
+  if (current.name === 'login') return
+  handlingUnauthorized = true
+  ElMessage.warning('登录状态已失效，请重新登录')
+  const redirect = current.fullPath.startsWith('/login') ? undefined : current.fullPath
+  void router
+    .replace({ name: 'login', query: redirect ? { redirect } : {} })
+    .finally(() => {
+      handlingUnauthorized = false
+    })
 })
 
 router.beforeEach(async (to) => {
@@ -119,7 +129,8 @@ router.beforeEach(async (to) => {
       return { name: 'login', query: { redirect: to.fullPath } }
     }
   }
-  if (to.meta.permission && !auth.hasPermission(to.meta.permission)) {
+  // 主体未加载（网络异常时 token 保留）不在前端判 403，交由接口权限兜底
+  if (to.meta.permission && auth.admin && !auth.hasPermission(to.meta.permission)) {
     return { name: 'forbidden' }
   }
   return true

@@ -72,11 +72,21 @@
         <el-table-column label="操作" width="220" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
-            <el-button link type="warning" @click="openResetPassword(row)">重置密码</el-button>
+            <el-button
+              link
+              type="warning"
+              :disabled="isSelf(row)"
+              :title="isSelf(row) ? '请使用右上角「修改密码」' : ''"
+              @click="openResetPassword(row)"
+            >
+              重置密码
+            </el-button>
             <el-button
               v-if="row.status === 'active'"
               link
               type="danger"
+              :disabled="isSelf(row)"
+              :title="isSelf(row) ? '不能禁用当前登录的管理员' : ''"
               @click="toggleStatus(row, false)"
             >
               禁用
@@ -143,7 +153,11 @@
           <el-input v-model="editForm.displayName" maxlength="64" />
         </el-form-item>
         <el-form-item label="角色" prop="role">
-          <el-select v-model="editForm.role" style="width: 100%">
+          <el-select
+            v-model="editForm.role"
+            style="width: 100%"
+            :disabled="editing !== null && isSelf(editing)"
+          >
             <el-option
               v-for="(label, value) in ROLE_LABELS"
               :key="value"
@@ -151,6 +165,9 @@
               :value="value"
             />
           </el-select>
+          <span v-if="editing && isSelf(editing)" class="muted self-hint">
+            不能修改自己的角色，请由其他超级管理员操作
+          </span>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -198,8 +215,11 @@ import {
 import PageHeader from '@/components/PageHeader.vue'
 import { adminUserApi } from '@/api/admin'
 import { ApiError } from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import { ROLE_LABELS, ROLE_TAGS, formatDateTime, type TagType } from '@/utils/format'
 import type { AdminUserItem } from '@/types/api'
+
+const auth = useAuthStore()
 
 const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d)[\s\S]{10,64}$/
 const PASSWORD_MESSAGE = '密码需 10-64 位且同时包含字母和数字'
@@ -260,6 +280,10 @@ const resetRules: FormRules = {
     { required: true, message: '请输入新密码', trigger: 'blur' },
     { pattern: PASSWORD_RULE, message: PASSWORD_MESSAGE, trigger: 'blur' },
   ],
+}
+
+function isSelf(row: AdminUserItem): boolean {
+  return row.id === auth.admin?.id
 }
 
 function roleLabel(value: string): string {
@@ -430,3 +454,10 @@ onMounted(() => {
   void load()
 })
 </script>
+
+<style scoped>
+.self-hint {
+  font-size: 12px;
+  line-height: 1.6;
+}
+</style>
