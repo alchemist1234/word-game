@@ -143,24 +143,44 @@ export class EconomyService {
 
   @Interval(5 * 60 * 1000)
   async cronRefill(): Promise<void> {
-    // lazy refill is sufficient; this cron is fallback for inactive users
-    // paging scan to avoid full table lock
+    // 与 calcRefill 同口径；分批更新避免一次锁住全部命中行。
+    const batchSize = 500
     try {
-      const users = await this.userRepo.find({ where: {} as unknown as Record<string, unknown> })
-      const now = Date.now()
-      for (const u of users) {
-        const normalizedStamina = Math.min(MAX_STAMINA, Math.max(0, u.stamina))
-        if (normalizedStamina !== u.stamina) {
-          u.stamina = normalizedStamina
-          await this.userRepo.save(u)
-        }
-        if (u.stamina >= MAX_STAMINA) continue
-        const { refill, newUpdatedAt } = this.calcRefill(u.stamina, u.staminaUpdatedAt, now)
-        if (refill > 0) {
-          u.stamina = Math.min(MAX_STAMINA, u.stamina + refill)
-          u.staminaUpdatedAt = newUpdatedAt!
-          await this.userRepo.save(u)
-        }
+      await this.userRepo.query(
+        `UPDATE "users"
+         SET "stamina" = LEAST(${MAX_STAMINA}, GREATEST(0, "stamina"))
+         WHERE "stamina" < 0 OR "stamina" > ${MAX_STAMINA}`,
+      )
+      for (let batch = 0; batch < 20; batch += 1) {
+        const rows = await this.userRepo.query<Array<Record<string, unknown>>>(
+          `WITH eligible AS (
+             SELECT
+               id,
+               LEAST(
+                 GREATEST(${MAX_STAMINA} - "stamina", 0),
+                 FLOOR(
+                   EXTRACT(EPOCH FROM (NOW() - "staminaUpdatedAt")) * 1000 / ${RECOVER_MS}
+                 )::int
+               ) AS refill
+             FROM "users"
+             WHERE "stamina" < ${MAX_STAMINA}
+               AND "staminaUpdatedAt" <= NOW() - (${RECOVER_MS} * INTERVAL '1 millisecond')
+             ORDER BY "staminaUpdatedAt"
+             LIMIT ${batchSize}
+           )
+           UPDATE "users" u SET
+             "stamina" = LEAST(${MAX_STAMINA}, u."stamina" + e.refill),
+             "staminaUpdatedAt" = LEAST(
+               NOW(),
+               u."staminaUpdatedAt" + (e.refill * ${RECOVER_MS} * INTERVAL '1 millisecond')
+             )
+           FROM eligible e
+           WHERE u.id = e.id AND e.refill > 0
+             AND u."stamina" < ${MAX_STAMINA}
+             AND u."staminaUpdatedAt" <= NOW() - (${RECOVER_MS} * INTERVAL '1 millisecond')
+           RETURNING 1`,
+        )
+        if (rows.length < batchSize) break
       }
     } catch (e) {
       this.logger.warn(`cronRefill failed: ${(e as Error).message}`)
