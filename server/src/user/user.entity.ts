@@ -3,10 +3,14 @@ import {
   PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
+  Index,
 } from 'typeorm'
 
 /** 用户表（对齐 GDD §7.4.1） */
 @Entity('users')
+@Index('idx_users_stamina_refill', ['staminaUpdatedAt'], {
+  where: '"stamina" < 5',
+})
 export class UserEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })
   id!: number

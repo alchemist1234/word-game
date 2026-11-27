@@ -15,6 +15,7 @@ import {
 @Index('idx_wordapply_word', ['word'])
 @Index('idx_wordapply_user', ['userId'])
 @Index('idx_wordapply_word_user', ['word', 'userId'], { unique: true })
+@Index('idx_wordapply_user_created_p1', ['userId', 'createdAt'])
 export class WordApplyEntity {
   @PrimaryGeneratedColumn()
   id!: number
