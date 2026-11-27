@@ -1,5 +1,12 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, nextTick, getCurrentInstance } from 'vue'
+import {
+  ref,
+  computed,
+  onMounted,
+  onUnmounted,
+  nextTick,
+  getCurrentInstance,
+} from 'vue'
 import type { CellPos } from '../core/types'
 import { hitCell } from '../core/gridHit'
 
@@ -32,6 +39,9 @@ const size = computed(() => props.grid.length)
 const boardRect = ref<BoardRect>({ left: 0, top: 0, width: 0, height: 0 })
 // 实时校准值（非响应式：mousedown capture 中更新不触发重渲染中断）
 let liveBoardRect = { left: 0, top: 0, width: 0, height: 0 }
+let disposed = false
+const cleanupFns: Array<() => void> = []
+const measureTimers: Array<ReturnType<typeof setTimeout>> = []
 
 // 测量网格位置（selectorQuery，跨端可靠）
 function measureBoardPosition() {
@@ -57,9 +67,10 @@ function measureBoardPosition() {
 // mount + 延迟重测：避开页面切换动画导致的坐标偏移（"再来一局"错位）
 onMounted(async () => {
   await nextTick()
+  if (disposed) return
   measureBoardPosition()
-  setTimeout(measureBoardPosition, 300)
-  setTimeout(measureBoardPosition, 600)
+  measureTimers.push(setTimeout(measureBoardPosition, 300))
+  measureTimers.push(setTimeout(measureBoardPosition, 600))
   // H5：网格位置校准（滚动/窗口 resize 后消除命中偏差）
   // - resize/scroll 监听更新响应式 boardRect（低频，事件外）
   // - 指针按下 capture 阶段更新非响应式 liveBoardRect（先于 Vue handler，不触发重渲染中断）
@@ -102,7 +113,22 @@ onMounted(async () => {
   document.addEventListener('touchstart', refreshLivePos, true)
   window.addEventListener('resize', refreshBoardPos)
   window.addEventListener('scroll', refreshBoardPos, true)
+  cleanupFns.push(() => {
+    document.removeEventListener('mousedown', refreshLivePos, true)
+    document.removeEventListener('touchstart', refreshLivePos, true)
+    window.removeEventListener('resize', refreshBoardPos)
+    window.removeEventListener('scroll', refreshBoardPos, true)
+    window.removeEventListener('mouseup', onWindowMouseUp)
+  })
   // #endif
+})
+
+onUnmounted(() => {
+  disposed = true
+  cleanupFns.forEach((cleanup) => cleanup())
+  cleanupFns.length = 0
+  measureTimers.forEach((timer) => clearTimeout(timer))
+  measureTimers.length = 0
 })
 
 function hitTest(x: number, y: number): CellPos | null {

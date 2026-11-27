@@ -358,15 +358,20 @@ function startComboCountdown() {
   }, 100)
 }
 
-onUnmounted(() => {
-  if (comboInterval) clearInterval(comboInterval)
-})
-
 // 飘字与反馈：成功飘字（稀有度颜色）+ 失败震动 + 音效
 const floatVisible = ref(false)
 const failFlash = ref(false)
 let floatTimer: ReturnType<typeof setTimeout> | null = null
 let failTimer: ReturnType<typeof setTimeout> | null = null
+
+onUnmounted(() => {
+  if (comboInterval) clearInterval(comboInterval)
+  if (freezeTimer) clearInterval(freezeTimer)
+  if (floatTimer) clearTimeout(floatTimer)
+  if (failTimer) clearTimeout(failTimer)
+  // 取消定时器后其内部的 clearFeedback 不会执行，避免 store 反馈状态残留。
+  store.clearFeedback()
+})
 
 const floatColorClass = computed(() => {
   if (store.lastFoundRarity === 'idiom') return 'float-idiom'

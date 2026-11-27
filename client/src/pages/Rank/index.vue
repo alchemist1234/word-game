@@ -11,6 +11,7 @@ const starting = ref(false)
 const tierNames: Record<number, string> = { 1: '字童', 2: '字生', 3: '字秀', 4: '字举', 5: '字士', 6: '字翰', 7: '字圣' }
 
 async function load() {
+  starting.value = false
   loading.value = true
   try {
     const [r, e] = await Promise.all([fetchRankMe(), fetchEconomy()])
@@ -27,7 +28,14 @@ function startRanked() {
   if (starting.value) return
   starting.value = true
   uni.setStorageSync('matchMode', 'ranked')
-  uni.navigateTo({ url: '/pages/Battle/index' })
+  uni.navigateTo({
+    url: '/pages/Battle/index',
+    fail: () => {
+      starting.value = false
+      uni.removeStorageSync('matchMode')
+      uni.showToast({ title: '进入对战页失败，请重试', icon: 'none' })
+    },
+  })
 }
 </script>
 
