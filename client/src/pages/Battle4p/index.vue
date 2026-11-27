@@ -1,82 +1,50 @@
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { computed } from 'vue'
 import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
 import { foundCellSet, sortByRarity } from '../../core/rarity'
-import { queueMatch, matchQueueStatus, cancelMatchQueue, abandonMatch } from '../../api'
+import { abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
+import { useMatchQueue } from '../../composables/useMatchQueue'
+import { useMatchCountdown } from '../../composables/useMatchCountdown'
 
 const store = useGameStore()
-const queuing = ref(false)
-const queueError = ref('')
-let queueTimer: ReturnType<typeof setInterval> | null = null
+const { queuing, queueError, startQueue, cancelQueue } =
+  useMatchQueue({
+    size: 4,
+    timeoutMessage: '匹配超时，请重试',
+    onMatched: (res) => {
+      if (!res.grid || !res.mySid || !res.players) return false
+      store.applyMatchStart4pData({
+        matchId: res.matchId ?? '',
+        grid: res.grid,
+        size: res.size ?? 5,
+        duration: res.duration ?? 180,
+        mySid: res.mySid,
+        players: res.players,
+      })
+      const joinMatchId = store.matchId || res.matchId
+      if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
+      return true
+    },
+  })
 
-onLoad(async () => {
+onLoad(() => {
   store.clearBattle4pState()
-  queuing.value = true
-  queueError.value = ''
-  try {
-    await queueMatch({ size: 4 })
-  } catch {
-    queueError.value = '匹配入队失败，请重试'
-    queuing.value = false
-    return
-  }
-  queueTimer = setInterval(async () => {
-    try {
-      const res = await matchQueueStatus(4)
-      if (res.status === 'matched') {
-        stopQueue()
-        if (res.grid && res.mySid) {
-          // fallback: if no WS yet, apply via players
-          // players may be in separate WS event; handle via queueStatus fallback
-          if (res.players) {
-            store.applyMatchStart4pData({
-              matchId: res.matchId ?? '',
-              grid: res.grid,
-              size: res.size ?? 5,
-              duration: res.duration ?? 180,
-              mySid: res.mySid,
-              players: res.players,
-            })
-            const joinMatchId = store.matchId || res.matchId
-            if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
-          }
-        }
-      }
-    } catch (error: unknown) {
-      console.warn('[Battle4p] queue poll failed', error)
-    }
-  }, 1000)
+  void startQueue()
 })
 
-function stopQueue() {
-  if (queueTimer) { clearInterval(queueTimer); queueTimer = null }
-  queuing.value = false
-}
 async function onCancel() {
-  stopQueue()
-  try { await cancelMatchQueue(4) } catch (error: unknown) { console.warn('[Battle4p] cancel failed', error) }
+  await cancelQueue()
   store.clearBattle4pState()
   uni.navigateBack()
 }
 
-const countdown = ref(0)
-let countdownTimer: ReturnType<typeof setInterval> | null = null
 const phase = computed(() => store.battle4pPhase)
-watch(phase, (p) => {
-  if (p === 'countdown') {
-    countdown.value = 3
-    if (countdownTimer) clearInterval(countdownTimer)
-    countdownTimer = setInterval(() => {
-      countdown.value--
-      if (countdown.value <= 0 && countdownTimer) { clearInterval(countdownTimer); countdownTimer = null }
-    }, 1000)
-  }
-})
+const countdown = useMatchCountdown(phase)
 
 function onSelect(cell: CellPos) { store.selectCell(cell) }
 function onRetreat() { store.retreat() }
@@ -106,9 +74,7 @@ function onBackHome() {
 }
 
 onUnload(() => {
-  if (queuing.value) void cancelMatchQueue(4)
-  stopQueue()
-  if (countdownTimer) clearInterval(countdownTimer)
+  if (queuing.value) void cancelQueue()
 })
 onBackPress(() => {
   const active = queuing.value || (phase.value !== 'idle' && phase.value !== 'finished')
@@ -120,7 +86,7 @@ onBackPress(() => {
       cancelText: '继续',
       success: (res) => {
         if (res.confirm) {
-          if (queuing.value) void cancelMatchQueue(4)
+          if (queuing.value) void cancelQueue()
           else void abandonMatch().catch((error: unknown) => {
             console.warn('[Battle4p] abandon failed', error)
           })
@@ -133,19 +99,22 @@ onBackPress(() => {
   }
   return false
 })
-onUnmounted(() => {
-  if (countdownTimer) clearInterval(countdownTimer)
-})
 </script>
 
 <template>
   <view class="battle" :class="{ 'battle-fail': failFlash }">
-    <view v-if="queuing" class="queuing">
+    <view v-if="queuing && phase === 'idle'" class="queuing">
       <view class="queuing-title">4人混战匹配中...</view>
       <view class="queuing-anim"><text class="queuing-dot">●</text><text class="queuing-dot">●</text><text class="queuing-dot">●</text></view>
       <view class="queue-tip">30秒内未满4人将由AI补位</view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view class="cancel-btn" @tap="onCancel">取消匹配</view>
+    </view>
+
+    <view v-else-if="queueError && phase === 'idle'" class="queuing">
+      <view class="queue-error">{{ queueError }}</view>
+      <view class="retry-btn" @tap="startQueue">重试匹配</view>
+      <view class="cancel-btn" @tap="onCancel">返回大厅</view>
     </view>
 
     <view v-else-if="phase === 'countdown'" class="countdown-screen">

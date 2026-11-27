@@ -1,104 +1,58 @@
 <script setup lang="ts">
-import { ref, computed, watch, onUnmounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
 import { foundCellSet, sortByRarity } from '../../core/rarity'
-import { queueMatch, matchQueueStatus, cancelMatchQueue, abandonMatch } from '../../api'
+import { abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
+import { useMatchQueue } from '../../composables/useMatchQueue'
+import { useMatchCountdown } from '../../composables/useMatchCountdown'
 
 const store = useGameStore()
 
-// ===== 匹配阶段（页面本地） =====
-const queuing = ref(false)
-const queueError = ref('')
-let queueTimer: ReturnType<typeof setInterval> | null = null
+// ===== 匹配阶段 =====
 const matchMode = String(uni.getStorageSync('matchMode') || 'casual')
 uni.removeStorageSync('matchMode')
 
-onLoad(async () => {
+const { queuing, queueError, startQueue, cancelQueue } =
+  useMatchQueue({
+    mode: matchMode,
+    onMatched: (res) => {
+      // WS match_start 广播优先；轮询兜底（WS 晚连/广播丢失场景）
+      if (!res.grid || !res.mySid) return false
+      store.applyMatchStartData({
+        matchId: res.matchId ?? '',
+        grid: res.grid,
+        size: res.size ?? 5,
+        duration: res.duration ?? 180,
+        mySid: res.mySid,
+        opponent: res.opponent ?? { nickname: '对手', rankTier: 1 },
+      })
+      // 刷新/重入场景：即使开局数据已由 WS 应用，也要重新声明在线，
+      // 清除服务端 30s 断线宽限定时器（与 connectWs 重连回调互补）。
+      const joinMatchId = store.matchId || res.matchId
+      if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
+      return true
+    },
+  })
+
+onLoad(() => {
   store.resetMatch()
-  queuing.value = true
-  queueError.value = ''
-  try {
-    await queueMatch({ mode: matchMode })
-  } catch (e) {
-    queueError.value = '匹配入队失败，请稍后重试'
-    queuing.value = false
-    return
-  }
-  // 轮询状态：matched 后网格/对局数据由 WS match_start 推送
-  queueTimer = setInterval(async () => {
-    try {
-      const res = await matchQueueStatus()
-      if (res.status === 'timeout') {
-        stopQueue()
-        queueError.value = '未匹配到对手（30 秒超时），请重试'
-      } else if (res.status === 'matched') {
-        stopQueue()
-        // WS match_start 广播优先；轮询兜底（WS 晚连/广播丢失场景）
-        if (res.grid && res.mySid) {
-          store.applyMatchStartData({
-            matchId: res.matchId ?? '',
-            grid: res.grid,
-            size: res.size ?? 5,
-            duration: res.duration ?? 180,
-            mySid: res.mySid,
-            opponent: res.opponent ?? { nickname: '对手', rankTier: 1 },
-          })
-          // 刷新/重入场景：即使开局数据已由 WS 应用，也要重新声明在线，
-          // 清除服务端 30s 断线宽限定时器（与 connectWs 重连回调互补）。
-          const joinMatchId = store.matchId || res.matchId
-          if (joinMatchId) sendWs('match_join', { matchId: joinMatchId })
-        }
-      }
-    } catch {
-      // 瞬时错误忽略，继续轮询
-    }
-  }, 1000)
+  void startQueue()
 })
 
-function stopQueue() {
-  if (queueTimer) {
-    clearInterval(queueTimer)
-    queueTimer = null
-  }
-  queuing.value = false
-}
-
 async function onCancel() {
-  stopQueue()
-  try {
-    await cancelMatchQueue()
-  } catch {
-    // 忽略
-  }
+  await cancelQueue()
   store.resetMatch()
   uni.navigateBack()
 }
 
 // ===== 倒计时 =====
-const countdown = ref(0)
-let countdownTimer: ReturnType<typeof setInterval> | null = null
-
 const phase = computed(() => store.matchPhase)
-
-watch(phase, (p) => {
-  if (p === 'countdown') {
-    // 本地 3-2-1（服务端 3s 后切 playing）
-    countdown.value = 3
-    if (countdownTimer) clearInterval(countdownTimer)
-    countdownTimer = setInterval(() => {
-      countdown.value--
-      if (countdown.value <= 0 && countdownTimer) {
-        clearInterval(countdownTimer)
-        countdownTimer = null
-      }
-    }, 1000)
-  }
-})
+const countdown = useMatchCountdown(phase)
 
 // ===== GridBoard 事件代理 =====
 function onSelect(cell: CellPos) {
@@ -177,11 +131,7 @@ function onBackHome() {
 }
 
 onUnload(() => {
-  if (queuing.value) {
-    void cancelMatchQueue()
-  }
-  stopQueue()
-  if (countdownTimer) clearInterval(countdownTimer)
+  if (queuing.value) void cancelQueue()
   if (oppFloatTimer) clearTimeout(oppFloatTimer)
 })
 
@@ -199,7 +149,7 @@ onBackPress(() => {
       success: (res) => {
         if (res.confirm) {
           if (queuing.value) {
-            void cancelMatchQueue()
+            void cancelQueue()
           } else {
             // 主动离开：服务端立即结束对局并判对方胜利（不管当前得分）
             void abandonMatch().catch((error: unknown) => {
@@ -216,15 +166,12 @@ onBackPress(() => {
   return false
 })
 
-onUnmounted(() => {
-  if (countdownTimer) clearInterval(countdownTimer)
-})
 </script>
 
 <template>
   <view class="battle" :class="{ 'battle-fail': failFlash }">
     <!-- 排队中 -->
-    <view v-if="queuing" class="queuing">
+    <view v-if="queuing && phase === 'idle'" class="queuing">
       <view class="queuing-title">匹配中...</view>
       <view class="queuing-anim">
         <text class="queuing-dot">●</text>
@@ -234,6 +181,12 @@ onUnmounted(() => {
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view v-if="queueError" class="retry-btn" @tap="onCancel">返回大厅</view>
       <view v-else class="cancel-btn" @tap="onCancel">取消匹配</view>
+    </view>
+
+    <view v-else-if="queueError && phase === 'idle'" class="queuing">
+      <view class="queue-error">{{ queueError }}</view>
+      <view class="retry-btn" @tap="startQueue">重试匹配</view>
+      <view class="cancel-btn" @tap="onCancel">返回大厅</view>
     </view>
 
     <!-- 开局倒计时 -->
