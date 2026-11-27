@@ -117,6 +117,26 @@ export class WordApplyService {
       }
     }
 
+    // 已申请过：直接返回幂等结果，不占用每日额度；事务内仍保留并发二次校验。
+    const existingBefore = await this.applyRepo.findOne({
+      where: { word, userId },
+    })
+    if (existingBefore) {
+      // 与事务内幂等分支一致：重复提交只更新时间戳。
+      existingBefore.updatedAt = new Date()
+      await this.applyRepo.save(existingBefore)
+      const supporters = await this.countSupporters(word)
+      let status = existingBefore.status
+      if (this.shouldAutoMerge(status, supporters)) {
+        await this.dataSource.transaction(async (manager) => {
+          await this.tryAutoMergeWithManager(manager, word)
+        })
+        status = AUTO_MERGED
+        await this.refreshDictionaryAfterMerge()
+      }
+      return this.buildAlreadyAppliedResult(status, supporters)
+    }
+
     // 路径证据校验（game 来源）
     let source = 'manual'
     let gridSeed: string | null = null
@@ -188,28 +208,12 @@ export class WordApplyService {
           existing.updatedAt = new Date()
           await repo.save(existing)
           const supporters = await this.countSupporters(word, repo)
-          if (this.autoMergeEnabled && supporters >= this.threshold && existing.status === PENDING) {
+          if (this.shouldAutoMerge(existing.status, supporters)) {
             await this.tryAutoMergeWithManager(manager, word)
             merged = true
-            return {
-              applied: false,
-              alreadyApplied: true,
-              supporters,
-              threshold: this.threshold,
-              status: AUTO_MERGED,
-              autoMerged: true,
-              reviewRequired: false,
-            }
+            return this.buildAlreadyAppliedResult(AUTO_MERGED, supporters)
           }
-          return {
-            applied: false,
-            alreadyApplied: true,
-            supporters,
-            threshold: this.threshold,
-            status: existing.status,
-            autoMerged: false,
-            reviewRequired: existing.status === PENDING,
-          }
+          return this.buildAlreadyAppliedResult(existing.status, supporters)
         }
 
         const entity = repo.create({
@@ -223,7 +227,7 @@ export class WordApplyService {
         })
         await repo.save(entity)
         const supporters = await this.countSupporters(word, repo)
-        if (this.autoMergeEnabled && supporters >= this.threshold) {
+        if (this.shouldAutoMerge(PENDING, supporters)) {
           await this.tryAutoMergeWithManager(manager, word)
           merged = true
           return {
@@ -245,18 +249,49 @@ export class WordApplyService {
         }
       })
 
+      if (!result.applied && result.alreadyApplied) {
+        // 重复申请不应消耗每日额度；占位已成功，事务内确认是旧记录后归还。
+        await this.releaseDailySlot(dailyKey)
+      }
       if (merged) {
-        try {
-          await this.dictionaryService.refresh()
-        } catch (error) {
-          // DB 已提交；缓存刷新失败由新会话/重启恢复，不回滚已成功的申请事务。
-          this.logger.error(`dictionary refresh after auto merge failed: ${(error as Error).message}`)
-        }
+        await this.refreshDictionaryAfterMerge()
       }
       return result
     } catch (error) {
       await this.releaseDailySlot(dailyKey)
       throw error
+    }
+  }
+
+  private shouldAutoMerge(status: string, supporters: number): boolean {
+    return (
+      this.autoMergeEnabled &&
+      status === PENDING &&
+      supporters >= this.threshold
+    )
+  }
+
+  private buildAlreadyAppliedResult(
+    status: string,
+    supporters: number,
+  ): ApplyResult {
+    return {
+      applied: false,
+      alreadyApplied: true,
+      supporters,
+      threshold: this.threshold,
+      status,
+      autoMerged: status === AUTO_MERGED,
+      reviewRequired: status === PENDING,
+    }
+  }
+
+  private async refreshDictionaryAfterMerge(): Promise<void> {
+    try {
+      await this.dictionaryService.refresh()
+    } catch (error) {
+      // DB 已提交；缓存刷新失败由新会话/重启恢复，不回滚已成功的申请事务。
+      this.logger.error(`dictionary refresh after auto merge failed: ${(error as Error).message}`)
     }
   }
 
