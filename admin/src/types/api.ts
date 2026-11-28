@@ -184,3 +184,43 @@ export interface RefreshResult {
   ok: true
   words: number
 }
+
+export type ConfigNamespace = 'levels' | 'items' | 'achievements' | 'ai_levels'
+
+export interface ConfigNamespaceSummary {
+  namespace: ConfigNamespace
+  name: string
+  description: string
+  publishedVersion: number | null
+  publishedAt: string | null
+  draftVersion: number | null
+  latestVersion: number | null
+  versionCount: number
+}
+
+export interface ConfigVersionItem {
+  id: number
+  namespace: ConfigNamespace
+  version: number
+  status: 'draft' | 'published' | 'archived'
+  checksum: string
+  payloadSize: number
+  createdBy: number | null
+  createdByName: string | null
+  createdAt: string
+  publishedBy: number | null
+  publishedByName: string | null
+  publishedAt: string | null
+  effectiveAt: string | null
+  rollbackFrom: number | null
+  note: string | null
+}
+
+export interface ConfigVersionDetail extends ConfigVersionItem {
+  payload: unknown
+}
+
+export interface ConfigValidationResult {
+  ok: boolean
+  errors: string[]
+}

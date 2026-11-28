@@ -119,6 +119,7 @@ const MENUS: MenuItem[] = [
   { label: '收词审核', path: '/word-applies', permission: 'word_apply.read' },
   { label: '词库查询', path: '/dictionary', permission: 'dictionary.read' },
   { label: '敏感词', path: '/sensitive-words', permission: 'sensitive_word.read' },
+  { label: '配置中心', path: '/configs', permission: 'config.read' },
   { label: '审计日志', path: '/audit-logs', permission: 'audit.read' },
   { label: '管理员', path: '/admins', permission: 'admin.manage' },
   { label: '账号安全', path: '/security' },

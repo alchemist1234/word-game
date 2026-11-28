@@ -95,6 +95,11 @@ export const AUDIT_ACTION_OPTIONS = [
   'sensitive_word.delete',
   'sensitive_word.refresh',
   'dictionary.refresh',
+  'config.draft_create',
+  'config.draft_update',
+  'config.publish',
+  'config.rollback',
+  'config.archive',
 ]
 
 export const AUDIT_TARGET_OPTIONS = [
@@ -102,4 +107,5 @@ export const AUDIT_TARGET_OPTIONS = [
   'word_apply',
   'sensitive_word',
   'dictionary',
+  'config',
 ]

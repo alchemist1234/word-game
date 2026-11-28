@@ -1,6 +1,11 @@
 import { buildQuery, http } from './client'
 import type {
   AdminLoginResult,
+  ConfigNamespace,
+  ConfigNamespaceSummary,
+  ConfigValidationResult,
+  ConfigVersionDetail,
+  ConfigVersionItem,
   AdminPrincipal,
   AdminUserItem,
   AuditLogItem,
@@ -200,6 +205,62 @@ export interface AuditLogQuery {
 export const auditApi = {
   list(query: AuditLogQuery): Promise<PageResult<AuditLogItem>> {
     return http.get<PageResult<AuditLogItem>>(`/audit-logs${buildQuery(query)}`)
+  },
+}
+
+export const configApi = {
+  listNamespaces(): Promise<ConfigNamespaceSummary[]> {
+    return http.get<ConfigNamespaceSummary[]>('/configs')
+  },
+  listVersions(namespace: ConfigNamespace): Promise<ConfigVersionItem[]> {
+    return http.get<ConfigVersionItem[]>(`/configs/${namespace}`)
+  },
+  getVersion(namespace: ConfigNamespace, version: number): Promise<ConfigVersionDetail> {
+    return http.get<ConfigVersionDetail>(`/configs/${namespace}/versions/${version}`)
+  },
+  createDraft(namespace: ConfigNamespace): Promise<ConfigVersionItem> {
+    return http.post<ConfigVersionItem>(`/configs/${namespace}/drafts`)
+  },
+  updateDraft(
+    namespace: ConfigNamespace,
+    version: number,
+    payload: unknown,
+    note?: string,
+  ): Promise<ConfigVersionItem> {
+    return http.patch<ConfigVersionItem>(
+      `/configs/${namespace}/versions/${version}`,
+      { payload, note },
+    )
+  },
+  validate(namespace: ConfigNamespace, version: number): Promise<ConfigValidationResult> {
+    return http.post<ConfigValidationResult>(
+      `/configs/${namespace}/versions/${version}/validate`,
+    )
+  },
+  publish(
+    namespace: ConfigNamespace,
+    version: number,
+    note?: string,
+  ): Promise<ConfigVersionItem> {
+    return http.post<ConfigVersionItem>(
+      `/configs/${namespace}/versions/${version}/publish`,
+      note ? { note } : {},
+    )
+  },
+  rollback(
+    namespace: ConfigNamespace,
+    version: number,
+    note?: string,
+  ): Promise<ConfigVersionItem> {
+    return http.post<ConfigVersionItem>(
+      `/configs/${namespace}/versions/${version}/rollback`,
+      note ? { note } : {},
+    )
+  },
+  archive(namespace: ConfigNamespace, version: number): Promise<ConfigVersionItem> {
+    return http.post<ConfigVersionItem>(
+      `/configs/${namespace}/versions/${version}/archive`,
+    )
   },
 }
 

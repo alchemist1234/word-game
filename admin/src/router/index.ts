@@ -7,6 +7,7 @@ import WordApplyList from '@/pages/WordApplyList.vue'
 import WordApplyDetail from '@/pages/WordApplyDetail.vue'
 import Dictionary from '@/pages/Dictionary.vue'
 import SensitiveWords from '@/pages/SensitiveWords.vue'
+import ConfigCenter from '@/pages/ConfigCenter.vue'
 import AdminUsers from '@/pages/AdminUsers.vue'
 import AuditLogs from '@/pages/AuditLogs.vue'
 import Security from '@/pages/Security.vue'
@@ -67,6 +68,12 @@ const routes: RouteRecordRaw[] = [
         name: 'sensitive-words',
         component: SensitiveWords,
         meta: { title: '敏感词', permission: 'sensitive_word.read' },
+      },
+      {
+        path: 'configs',
+        name: 'configs',
+        component: ConfigCenter,
+        meta: { title: '配置中心', permission: 'config.read' },
       },
       {
         path: 'admins',
