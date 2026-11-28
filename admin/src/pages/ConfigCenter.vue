@@ -125,7 +125,7 @@
               </el-button>
             </template>
             <el-button
-              v-else-if="row.status === 'archived' && canRollback"
+              v-else-if="row.status === 'archived' && row.publishedAt && canRollback"
               link
               type="warning"
               @click="rollbackVersion(row)"
@@ -205,7 +205,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
 import JsonViewer from '@/components/JsonViewer.vue'
@@ -243,6 +243,12 @@ const validatedOk = ref(false)
 
 const viewVisible = ref(false)
 const viewing = ref<ConfigVersionDetail | null>(null)
+
+// 内容变更后旧校验结果立即失效，避免「已改动但仍显示校验通过」
+watch(editorText, () => {
+  validationErrors.value = []
+  validatedOk.value = false
+})
 
 const activeSummary = computed(() =>
   namespaces.value.find((item) => item.namespace === activeNamespace.value),
@@ -295,13 +301,21 @@ async function reload(): Promise<void> {
 }
 
 async function handleNamespaceChange(): Promise<void> {
+  const ns = activeNamespace.value
+  if (!ns) return
+  // 先清空，避免切换失败时仍展示上一个命名空间的版本
+  versions.value = []
   loading.value = true
   try {
-    await loadVersions()
+    const result = await configApi.listVersions(ns)
+    // 快速连续切换时丢弃过期响应
+    if (ns === activeNamespace.value) versions.value = result
   } catch (error) {
-    ElMessage.error(errorText(error, '配置版本加载失败'))
+    if (ns === activeNamespace.value) {
+      ElMessage.error(errorText(error, '配置版本加载失败'))
+    }
   } finally {
-    loading.value = false
+    if (ns === activeNamespace.value) loading.value = false
   }
 }
 
@@ -310,19 +324,27 @@ function prettyPayload(payload: unknown): string {
 }
 
 async function createDraft(): Promise<void> {
-  if (!activeNamespace.value) return
+  const ns = activeNamespace.value
+  if (!ns) return
   creating.value = true
+  let draft: ConfigVersionItem
   try {
-    const draft = await configApi.createDraft(activeNamespace.value)
-    ElMessage.success(`已创建草稿 v${draft.version}`)
-    await loadNamespaces()
-    await loadVersions()
-    const detail = await configApi.getVersion(activeNamespace.value, draft.version)
-    openEditor(detail)
+    draft = await configApi.createDraft(ns)
   } catch (error) {
     ElMessage.error(errorText(error, '创建草稿失败'))
+    return
   } finally {
     creating.value = false
+  }
+  ElMessage.success(`已创建草稿 v${draft.version}`)
+  try {
+    await loadNamespaces()
+    await loadVersions()
+    const detail = await configApi.getVersion(ns, draft.version)
+    openEditor(detail)
+  } catch {
+    // 草稿已创建成功，后续刷新失败不应误报为创建失败
+    ElMessage.warning(`草稿 v${draft.version} 已创建，但加载内容失败，请刷新后编辑`)
   }
 }
 
@@ -430,7 +452,7 @@ async function saveAndPublish(): Promise<void> {
     await configApi.publish(
       activeNamespace.value,
       editingVersion.value,
-      editorNote.value.trim() || undefined,
+      editorNote.value.trim(),
     )
     ElMessage.success('配置已发布')
     editorVisible.value = false
