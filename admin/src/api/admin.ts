@@ -1,6 +1,9 @@
 import { buildQuery, http } from './client'
 import type {
   AdminLoginResult,
+  AdminAnnouncementItem,
+  AdminMailDetail,
+  AdminMailItem,
   AdminPlayerDetail,
   AdminPlayerItem,
   AdminReportDetail,
@@ -18,6 +21,7 @@ import type {
   DashboardSummary,
   DashboardTrends,
   DictionaryItem,
+  LedgerItem,
   LoginResponse,
   MfaSetup,
   MfaStatus,
@@ -255,6 +259,93 @@ export const playerUserApi = {
   },
   addNote(id: number, content: string): Promise<AdminPlayerDetail> {
     return http.post<AdminPlayerDetail>(`/users/${id}/notes`, { content })
+  },
+}
+
+export interface AdjustmentPayload {
+  currency: 'coins' | 'diamonds' | 'stamina'
+  delta: number
+  reason: string
+  idempotencyKey?: string
+}
+
+export const economyApi = {
+  userLedger(
+    userId: number,
+    query: { currency?: string; page?: number; pageSize?: number },
+  ): Promise<PageResult<LedgerItem>> {
+    return http.get<PageResult<LedgerItem>>(
+      `/users/${userId}/economy-ledger${buildQuery(query)}`,
+    )
+  },
+  adjust(userId: number, payload: AdjustmentPayload): Promise<LedgerItem> {
+    return http.post<LedgerItem>(`/users/${userId}/economy-adjustments`, payload)
+  },
+  pending(query: { page?: number; pageSize?: number }): Promise<PageResult<LedgerItem>> {
+    return http.get<PageResult<LedgerItem>>(`/economy/pending${buildQuery(query)}`)
+  },
+  approve(id: number): Promise<LedgerItem> {
+    return http.post<LedgerItem>(`/economy/pending/${id}/approve`)
+  },
+  reject(id: number, note?: string): Promise<LedgerItem> {
+    return http.post<LedgerItem>(`/economy/pending/${id}/reject`, note ? { note } : {})
+  },
+}
+
+export interface MailPayload {
+  title?: string
+  body?: string
+  audienceType?: 'all' | 'user'
+  userId?: number
+  reward?: { coins?: number; diamonds?: number; stamina?: number }
+  scheduledAt?: string
+  expiresAt?: string
+}
+
+export const mailApi = {
+  list(query: { status?: string; q?: string; page?: number; pageSize?: number }): Promise<PageResult<AdminMailItem>> {
+    return http.get<PageResult<AdminMailItem>>(`/mail${buildQuery(query)}`)
+  },
+  detail(id: number): Promise<AdminMailDetail> {
+    return http.get<AdminMailDetail>(`/mail/${id}`)
+  },
+  create(payload: MailPayload & { title: string; body: string }): Promise<AdminMailDetail> {
+    return http.post<AdminMailDetail>('/mail', payload)
+  },
+  update(id: number, payload: MailPayload): Promise<AdminMailDetail> {
+    return http.patch<AdminMailDetail>(`/mail/${id}`, payload)
+  },
+  send(id: number): Promise<AdminMailDetail> {
+    return http.post<AdminMailDetail>(`/mail/${id}/send`)
+  },
+  cancel(id: number): Promise<AdminMailDetail> {
+    return http.post<AdminMailDetail>(`/mail/${id}/cancel`)
+  },
+}
+
+export interface AnnouncementPayload {
+  title?: string
+  body?: string
+  platforms?: string[]
+  startAt?: string
+  endAt?: string
+}
+
+export const announcementApi = {
+  list(query: { status?: string; page?: number; pageSize?: number }): Promise<PageResult<AdminAnnouncementItem>> {
+    return http.get<PageResult<AdminAnnouncementItem>>(`/announcements${buildQuery(query)}`)
+  },
+  create(payload: AnnouncementPayload & { title: string; body: string }): Promise<AdminAnnouncementItem> {
+    return http.post<AdminAnnouncementItem>('/announcements', payload)
+  },
+  update(id: number, payload: AnnouncementPayload): Promise<AdminAnnouncementItem> {
+    return http.patch<AdminAnnouncementItem>(`/announcements/${id}`, payload)
+  },
+  publish(id: number): Promise<AdminAnnouncementItem> {
+    return http.post<AdminAnnouncementItem>(`/announcements/${id}/publish`)
+  },
+  archive(id: number): Promise<AdminAnnouncementItem> {
+    return http.post<AdminAnnouncementItem>(`/announcements/${id}/archive`)
   },
 }
 

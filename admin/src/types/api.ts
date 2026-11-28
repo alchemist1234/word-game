@@ -347,3 +347,69 @@ export interface AdminPlayerDetail extends AdminPlayerItem {
   restrictions: AdminPlayerRestriction[]
   notes: AdminPlayerNote[]
 }
+
+
+export type LedgerCurrency = 'coins' | 'diamonds' | 'stamina'
+
+export interface LedgerItem {
+  id: number
+  userId: number
+  nickname: string | null
+  currency: LedgerCurrency
+  delta: number
+  balanceBefore: number
+  balanceAfter: number
+  source: string
+  reason: string
+  referenceType: string | null
+  referenceId: string | null
+  operatorId: number | null
+  operatorName: string | null
+  idempotencyKey: string | null
+  status: 'applied' | 'pending_approval' | 'rejected'
+  approvedBy: number | null
+  approvedByName: string | null
+  approvedAt: string | null
+  createdAt: string
+}
+
+export interface MailReward {
+  coins?: number
+  diamonds?: number
+  stamina?: number
+}
+
+export interface AdminMailItem {
+  id: number
+  title: string
+  body?: string
+  status: 'draft' | 'scheduled' | 'sent' | 'cancelled'
+  audience: { type: 'all' } | { type: 'user'; userId: number }
+  reward: MailReward | null
+  scheduledAt: string | null
+  expiresAt: string | null
+  createdBy: number | null
+  createdByName: string | null
+  deliveryCount: number
+  readCount: number
+  claimedCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AdminMailDetail extends AdminMailItem {
+  body: string
+}
+
+export interface AdminAnnouncementItem {
+  id: number
+  title: string
+  body: string
+  platforms: string[]
+  startAt: string
+  endAt: string | null
+  status: 'draft' | 'published' | 'archived'
+  createdByName: string | null
+  createdAt: string
+  updatedAt: string
+}

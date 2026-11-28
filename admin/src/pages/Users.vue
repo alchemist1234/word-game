@@ -124,6 +124,46 @@
           </el-button>
         </div>
 
+        <h4 class="section-title">
+          经济流水
+          <el-button v-if="canAdjust" link type="primary" @click="openAdjust">调整</el-button>
+        </h4>
+        <el-table
+          v-if="canReadEconomy"
+          v-loading="ledgerLoading"
+          :data="ledgerRows"
+          size="small"
+          empty-text="暂无流水"
+        >
+          <el-table-column label="时间" width="150">
+            <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
+          </el-table-column>
+          <el-table-column label="类型" width="110">
+            <template #default="{ row }">{{ labelOf(LEDGER_CURRENCY_LABELS, row.currency) }}</template>
+          </el-table-column>
+          <el-table-column label="变动" width="90">
+            <template #default="{ row }">
+              <span :class="row.delta > 0 ? 'positive' : 'negative'">
+                {{ row.delta > 0 ? '+' : '' }}{{ row.delta }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="余额" width="100">
+            <template #default="{ row }">{{ row.balanceBefore }} → {{ row.balanceAfter }}</template>
+          </el-table-column>
+          <el-table-column label="来源" width="110">
+            <template #default="{ row }">{{ labelOf(LEDGER_SOURCE_LABELS, row.source) }}</template>
+          </el-table-column>
+          <el-table-column prop="reason" label="原因" min-width="160" />
+          <el-table-column label="状态" width="90">
+            <template #default="{ row }">
+              <el-tag size="small" :type="ledgerStatusTag(row.status)">
+                {{ labelOf(LEDGER_STATUS_LABELS, row.status) }}
+              </el-tag>
+            </template>
+          </el-table-column>
+        </el-table>
+
         <h4 class="section-title">最近对局</h4>
         <el-table :data="detail.recentMatches" size="small" empty-text="暂无对局">
           <el-table-column label="时间" width="150">
@@ -249,6 +289,47 @@
       </template>
     </el-dialog>
 
+    <el-dialog v-model="adjustVisible" title="调整货币 / 体力" width="460px">
+      <el-form label-position="top">
+        <el-form-item label="类型">
+          <el-select v-model="adjustForm.currency" style="width: 100%">
+            <el-option label="金币" value="coins" />
+            <el-option label="钻石" value="diamonds" />
+            <el-option label="体力（0-5）" value="stamina" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="变动值（扣减填负数）">
+          <el-input-number v-model="adjustForm.delta" :step="1" :precision="0" :controls="false" style="width: 100%" />
+        </el-form-item>
+        <el-form-item label="原因（必填，写入流水）">
+          <el-input
+            v-model="adjustForm.reason"
+            type="textarea"
+            :rows="3"
+            maxlength="255"
+            show-word-limit
+          />
+        </el-form-item>
+        <el-alert
+          type="info"
+          :closable="false"
+          show-icon
+          title="超过阈值的调整会进入「经济审批」，需另一位管理员复核后才会入账。"
+        />
+      </el-form>
+      <template #footer>
+        <el-button @click="adjustVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="adjusting"
+          :disabled="adjustForm.reason.trim().length === 0 || adjustForm.delta === 0"
+          @click="submitAdjust"
+        >
+          提交调整
+        </el-button>
+      </template>
+    </el-dialog>
+
     <el-dialog v-model="renameVisible" title="修改昵称" width="420px">
       <el-form label-position="top">
         <el-form-item label="新昵称">
@@ -274,18 +355,23 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PageHeader from '@/components/PageHeader.vue'
-import { playerUserApi } from '@/api/admin'
+import { economyApi, playerUserApi } from '@/api/admin'
 import { ApiError } from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import {
+  LEDGER_CURRENCY_LABELS,
+  LEDGER_SOURCE_LABELS,
+  LEDGER_STATUS_LABELS,
   RESTRICTION_STATUS_LABELS,
   RESTRICTION_TYPE_LABELS,
   formatDateTime,
+  type TagType,
 } from '@/utils/format'
 import type {
   AdminPlayerDetail,
   AdminPlayerItem,
   AdminPlayerRestriction,
+  LedgerItem,
 } from '@/types/api'
 
 const auth = useAuthStore()
@@ -293,6 +379,8 @@ const canBan = computed(() => auth.hasPermission('user.ban'))
 const canRename = computed(() => auth.hasPermission('user.nickname'))
 const canForceLogout = computed(() => auth.hasPermission('user.force_logout'))
 const canNote = computed(() => auth.hasPermission('user.note'))
+const canAdjust = computed(() => auth.hasPermission('economy.adjust'))
+const canReadEconomy = computed(() => auth.hasPermission('economy.read'))
 
 const keyword = ref('')
 const status = ref('')
@@ -317,8 +405,24 @@ const restrictForm = reactive({
 const renameVisible = ref(false)
 const renameValue = ref('')
 
+const ledgerRows = ref<LedgerItem[]>([])
+const ledgerLoading = ref(false)
+const adjustVisible = ref(false)
+const adjusting = ref(false)
+const adjustForm = reactive({
+  currency: 'coins' as 'coins' | 'diamonds' | 'stamina',
+  delta: 0,
+  reason: '',
+})
+
 function labelOf(labels: Record<string, string>, value: string): string {
   return labels[value] ?? value
+}
+
+function ledgerStatusTag(status: string): TagType {
+  if (status === 'applied') return 'success'
+  if (status === 'pending_approval') return 'warning'
+  return 'info'
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -360,11 +464,26 @@ function resetFilters(): void {
   void load()
 }
 
+async function loadLedger(id: number): Promise<void> {
+  if (!canReadEconomy.value) return
+  ledgerLoading.value = true
+  try {
+    const result = await economyApi.userLedger(id, { page: 1, pageSize: 10 })
+    ledgerRows.value = result.list
+  } catch (error) {
+    ElMessage.error(errorText(error, '经济流水加载失败'))
+  } finally {
+    ledgerLoading.value = false
+  }
+}
+
 async function openDetail(id: number): Promise<void> {
   try {
     detail.value = await playerUserApi.detail(id)
     noteText.value = ''
+    ledgerRows.value = []
     detailVisible.value = true
+    await loadLedger(id)
   } catch (error) {
     ElMessage.error(errorText(error, '用户详情加载失败'))
   }
@@ -373,6 +492,44 @@ async function openDetail(id: number): Promise<void> {
 function applyDetail(next: AdminPlayerDetail): void {
   detail.value = next
   void load()
+  void loadLedger(next.id)
+}
+
+function openAdjust(): void {
+  adjustForm.currency = 'coins'
+  adjustForm.delta = 0
+  adjustForm.reason = ''
+  adjustVisible.value = true
+}
+
+async function submitAdjust(): Promise<void> {
+  if (!detail.value) return
+  if (adjustForm.delta === 0) {
+    ElMessage.warning('变动值不能为 0')
+    return
+  }
+  adjusting.value = true
+  try {
+    const entry = await economyApi.adjust(detail.value.id, {
+      currency: adjustForm.currency,
+      delta: adjustForm.delta,
+      reason: adjustForm.reason.trim(),
+      idempotencyKey: crypto.randomUUID(),
+    })
+    adjustVisible.value = false
+    ElMessage.success(
+      entry.status === 'pending_approval'
+        ? '已提交经济审批，需另一位管理员复核后入账'
+        : `已调整，余额变为 ${entry.balanceAfter}`,
+    )
+    detail.value = await playerUserApi.detail(detail.value.id)
+    await loadLedger(detail.value.id)
+    await load()
+  } catch (error) {
+    ElMessage.error(errorText(error, '调整失败'))
+  } finally {
+    adjusting.value = false
+  }
 }
 
 function openRestrict(): void {
@@ -537,6 +694,16 @@ onMounted(() => {
   flex-direction: column;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.positive {
+  color: #67c23a;
+  font-weight: 600;
+}
+
+.negative {
+  color: #f56c6c;
+  font-weight: 600;
 }
 
 .note {

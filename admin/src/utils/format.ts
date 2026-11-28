@@ -110,6 +110,18 @@ export const AUDIT_ACTION_OPTIONS = [
   'user.nickname',
   'user.force_logout',
   'user.note',
+  'economy.adjust',
+  'economy.adjust_request',
+  'economy.approve',
+  'economy.reject',
+  'mail.create',
+  'mail.update',
+  'mail.send',
+  'mail.cancel',
+  'announcement.create',
+  'announcement.update',
+  'announcement.publish',
+  'announcement.archive',
 ]
 
 export const AUDIT_TARGET_OPTIONS = [
@@ -121,6 +133,8 @@ export const AUDIT_TARGET_OPTIONS = [
   'report',
   'ticket',
   'user',
+  'mail',
+  'announcement',
 ]
 
 
@@ -196,4 +210,48 @@ export const RESTRICTION_TYPE_LABELS: Record<string, string> = {
 export const RESTRICTION_STATUS_LABELS: Record<string, string> = {
   active: '生效中',
   revoked: '已解除',
+}
+
+
+export const LEDGER_CURRENCY_LABELS: Record<string, string> = {
+  coins: '金币',
+  diamonds: '钻石',
+  stamina: '体力',
+}
+
+export const LEDGER_SOURCE_LABELS: Record<string, string> = {
+  admin_adjust: '管理端调整',
+  mail: '邮件奖励',
+}
+
+export const LEDGER_STATUS_LABELS: Record<string, string> = {
+  applied: '已生效',
+  pending_approval: '待复核',
+  rejected: '已驳回',
+}
+
+export const MAIL_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  scheduled: '定时',
+  sent: '已发送',
+  cancelled: '已取消',
+}
+
+export const MAIL_STATUS_TAGS: Record<string, TagType> = {
+  draft: 'info',
+  scheduled: 'warning',
+  sent: 'success',
+  cancelled: 'danger',
+}
+
+export const ANNOUNCEMENT_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  published: '已发布',
+  archived: '已归档',
+}
+
+export const ANNOUNCEMENT_STATUS_TAGS: Record<string, TagType> = {
+  draft: 'info',
+  published: 'success',
+  archived: 'warning',
 }

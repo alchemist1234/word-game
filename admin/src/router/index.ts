@@ -11,6 +11,9 @@ import ConfigCenter from '@/pages/ConfigCenter.vue'
 import Reports from '@/pages/Reports.vue'
 import SupportTickets from '@/pages/SupportTickets.vue'
 import Users from '@/pages/Users.vue'
+import EconomyApprovals from '@/pages/EconomyApprovals.vue'
+import Mail from '@/pages/Mail.vue'
+import Announcements from '@/pages/Announcements.vue'
 import AdminUsers from '@/pages/AdminUsers.vue'
 import AuditLogs from '@/pages/AuditLogs.vue'
 import Security from '@/pages/Security.vue'
@@ -83,6 +86,24 @@ const routes: RouteRecordRaw[] = [
         name: 'users',
         component: Users,
         meta: { title: '用户管理', permission: 'user.read' },
+      },
+      {
+        path: 'economy-approvals',
+        name: 'economy-approvals',
+        component: EconomyApprovals,
+        meta: { title: '经济审批', permission: 'economy.read' },
+      },
+      {
+        path: 'mail',
+        name: 'mail',
+        component: Mail,
+        meta: { title: '游戏内邮件', permission: 'user.mail' },
+      },
+      {
+        path: 'announcements',
+        name: 'announcements',
+        component: Announcements,
+        meta: { title: '公告', permission: 'announcement.read' },
       },
       {
         path: 'reports',
