@@ -7,7 +7,8 @@ import extraMeanings from '../../data/dict-extra.json'
 
 /**
  * 词库导入脚本（对齐迭代2详细设计 §7）
- * 数据源：@node-rs/jieba 的 dict.txt（35万词条，含词频 + 词性 i=成语）
+ * 数据源：@node-rs/jieba 的 dict.txt（约 35 万行，含词频 + 词性 i=成语）
+ * 规则：导入全部 2-6 字纯中文词条（不设数量上限），按词频排名计算稀有度。
  * 运行：cd server && npx ts-node src/scripts/import-dict.ts
  */
 
@@ -44,28 +45,23 @@ async function main(): Promise<void> {
   const entries = parseDict()
   console.log(`共 ${entries.length} 条候选词`)
 
-  // 按词频降序
+  // 按词频降序（同词保留最高频词条），再去重导入全部词条
   entries.sort((a, b) => b.freq - a.freq)
   const maxFreq = entries[0]?.freq ?? 1
 
-  // 选取：成语 7000（≥35%） + 非成语 13000，去重 → 2万
-  const idioms = entries.filter((e) => e.pos === 'i').slice(0, 7000)
-  const nonIdioms = entries.filter((e) => e.pos !== 'i').slice(0, 13000)
   const seen = new Set<string>()
   const selected: RawEntry[] = []
-  for (const e of [...idioms, ...nonIdioms]) {
+  for (const e of entries) {
     if (seen.has(e.word)) continue
     seen.add(e.word)
     selected.push(e)
   }
-  console.log(`选中 ${selected.length} 条（成语 ${idioms.length}，普通 ${nonIdioms.length}）`)
-  if (selected.length < 20000) {
-    throw new Error(`词库不足 20000 条：${selected.length}`)
-  }
   const selectedIdiomCount = selected.filter((e) => e.pos === 'i').length
-  const idiomRatio = selected.length > 0 ? selectedIdiomCount / selected.length : 0
-  if (idiomRatio < 0.35) {
-    throw new Error(`成语占比不足 35%：${(idiomRatio * 100).toFixed(2)}%`)
+  console.log(
+    `选中 ${selected.length} 条（成语 ${selectedIdiomCount}，普通 ${selected.length - selectedIdiomCount}）`,
+  )
+  if (selected.length === 0) {
+    throw new Error('未解析到任何候选词')
   }
 
   // 计算 rarity（对齐 GDD §2.4.2：按词频排名百分位）
@@ -74,12 +70,14 @@ async function main(): Promise<void> {
     .filter((e) => e.pos !== 'i')
     .sort((a, b) => b.freq - a.freq)
   const nonIdiomCount = nonIdiomOrdered.length
+  const nonIdiomRank = new Map<string, number>()
+  nonIdiomOrdered.forEach((e, idx) => nonIdiomRank.set(e.word, idx))
   const dictWords = selected.map((e) => {
     let rarity: string
     if (e.pos === 'i') {
       rarity = 'idiom'
     } else {
-      const idx = nonIdiomOrdered.indexOf(e)
+      const idx = nonIdiomRank.get(e.word) ?? nonIdiomCount
       const pct = nonIdiomCount > 0 ? idx / nonIdiomCount : 1
       rarity = pct < 0.3 ? 'common' : pct < 0.6 ? 'normal' : 'rare'
     }
@@ -120,7 +118,7 @@ async function main(): Promise<void> {
     console.log('增量模式：保留已有词条（仅补齐缺失释义/标签）')
   }
 
-  console.log('批量写入...')
+  console.log(`批量写入（每批 500 条，共 ${Math.ceil(dictWords.length / 500)} 批）...`)
   // 使用 INSERT ... ON CONFLICT，脚本中断后可安全重跑。
   for (let i = 0; i < dictWords.length; i += 500) {
     const batch = dictWords.slice(i, i + 500)
@@ -163,8 +161,14 @@ async function main(): Promise<void> {
   const idiomCount = await repo.count({ where: { rarity: 'idiom' } })
   const meaningCount = await repo.count({ where: { meaning: Not(IsNull()) } })
   console.log(`数据库词库总数：${total}，成语：${idiomCount} (${(idiomCount / Math.max(1, total) * 100).toFixed(2)}%)，释义：${meaningCount}`)
-  if (total < 20000 || idiomCount / Math.max(1, total) < 0.35 || meaningCount / Math.max(1, total) < 0.8) {
-    throw new Error('导入后词库验收未通过')
+  if (total < dictWords.length) {
+    throw new Error(`导入后词库数量异常：${total} < ${dictWords.length}`)
+  }
+  const meaningRatio = meaningCount / Math.max(1, total)
+  if (meaningRatio < 0.8) {
+    console.warn(
+      `提示：释义覆盖率 ${(meaningRatio * 100).toFixed(2)}%，扩充后大量词条暂无释义（不影响可玩性）`,
+    )
   }
 
   await ds.destroy()
