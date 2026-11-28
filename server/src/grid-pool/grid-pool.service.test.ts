@@ -54,7 +54,7 @@ function makeService(options: {
   const dictionary = {
     syncIfStale: jest.fn(async () => options.dictionaryVersion),
     currentVersion: jest.fn(async () => options.dictionaryVersion),
-    loadAll: jest.fn(async () => ({ words: [], trie: {} })),
+    loadAll: jest.fn(async () => ({ words: [{ word: '测试' }], trie: {} })),
   }
   return {
     service: new GridPoolService(

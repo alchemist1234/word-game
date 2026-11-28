@@ -34,6 +34,14 @@ end
 return 0
 `
 const DIFFICULTIES = ['easy', 'standard', 'hard'] as const
+const ACQUIRE_MAX_ATTEMPTS = 10
+const RECONCILE_PASSES = 2
+const REBUILD_MAX_ATTEMPTS = 6
+const REBUILD_RETRY_DELAY_MS = 5_000
+
+function poolKey(difficulty: string): string {
+  return `grid_pool:${difficulty}`
+}
 
 /**
  * 网格池服务：预生成 + Redis 取用 + PG 持久化 + cron 补充
@@ -56,9 +64,6 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
   async onModuleInit(): Promise<void> {
     // 预热词库（失败由 DictionaryService 兜底），随后后台生成网格
     await this.dictionaryService.loadAll()
-    // 启动时记录池对应的词库版本；首次部署/重启不清空已有网格池。
-    const version = await this.dictionaryService.currentVersion()
-    await this.redis.set(POOL_VERSION_KEY, String(version), 'NX')
     // 管理端手动重建词库时立即重建；增量词条（审核通过）由定时对账处理。
     this.offDictionaryUpdated = this.dictionaryService.onUpdated(
       (updatedVersion, immediatePoolRebuild) => {
@@ -81,22 +86,23 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
   /** 取一张可用网格（LPOP Redis，标记 PG used） */
   async acquire(difficulty: string): Promise<GridPoolEntity | null> {
     // 重建池时可能删除刚被 LPOP 出来的 ID，跳过失效项继续取下一张。
-    for (let attempt = 0; attempt < 10; attempt++) {
-      const id = await this.redis.lpop(`grid_pool:${difficulty}`)
+    for (let attempt = 0; attempt < ACQUIRE_MAX_ATTEMPTS; attempt++) {
+      const id = await this.redis.lpop(poolKey(difficulty))
       if (!id) {
         this.triggerReplenish('acquire')
         return null
       }
-      const grid = await this.repo.findOne({
-        where: { id, status: 'available' },
-      })
-      if (!grid) continue
+      // 先条件更新，避免为已被重建删除的 ID 白跑一次查询。
       const updated = await this.repo.update(
         { id, status: 'available' },
         { status: 'used' },
       )
-      if (!updated.affected) continue
-      grid.status = 'used'
+      if (!updated.affected) {
+        this.logger.debug(`skip stale grid ${id} in pool ${difficulty}`)
+        continue
+      }
+      const grid = await this.repo.findOne({ where: { id } })
+      if (!grid) continue
       return grid
     }
     this.triggerReplenish('acquire')
@@ -175,20 +181,12 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
       // 词库版本对账：管理端刷新/新增词条后，清掉旧快照网格再补新盘。
       // 跑两轮：若补池期间词库又更新（或重建请求被其他实例的锁挡住），
       // 持锁实例在第二轮追上最新版本，不必等下一次 cron。
-      for (let pass = 0; pass < 2; pass += 1) {
+      for (let pass = 0; pass < RECONCILE_PASSES; pass += 1) {
         if (lockLost) break
-        const version = await this.dictionaryService.syncIfStale()
-        const poolVersion = await this.redis.get(POOL_VERSION_KEY)
-        if (poolVersion !== String(version)) {
-          await this.rebuildAvailablePool()
-          await this.redis.set(POOL_VERSION_KEY, String(version))
-          this.logger.log(
-            `词库版本 ${version}，已清空旧可用网格池并按新词库重建`,
-          )
-        }
+        const version = await this.reconcileDictionaryVersion()
         for (const diff of DIFFICULTIES) {
           if (lockLost) break
-          const count = await this.redis.llen(`grid_pool:${diff}`)
+          const count = await this.redis.llen(poolKey(diff))
           if (count >= POOL_THRESHOLD) continue
           const need = POOL_THRESHOLD - count
           let generated = 0
@@ -203,8 +201,16 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
             )
           }
         }
-        const latest = await this.dictionaryService.currentVersion()
-        if (lockLost || latest === version) break
+        if (version === null) break
+        let latest: number | null = null
+        try {
+          latest = await this.dictionaryService.currentVersion()
+        } catch (error) {
+          this.logger.warn(
+            `读取最新词库版本失败，结束本轮对账: ${(error as Error).message}`,
+          )
+        }
+        if (lockLost || latest === null || latest === version) break
         this.logger.log(
           `补池期间词库版本 ${version} -> ${latest}，立即重新对账`,
         )
@@ -219,9 +225,34 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  private async reconcileDictionaryVersion(): Promise<number | null> {
+    try {
+      const version = await this.dictionaryService.syncIfStale()
+      const poolVersion = await this.redis.get(POOL_VERSION_KEY)
+      if (poolVersion === String(version)) return version
+      const { words } = await this.dictionaryService.loadAll()
+      if (words.length === 0) {
+        this.logger.warn(`词库版本 ${version} 但词库为空，跳过网格池重建`)
+        return null
+      }
+      await this.rebuildAvailablePool()
+      await this.redis.set(POOL_VERSION_KEY, String(version))
+      this.logger.log(
+        `词库版本 ${version}，已清空旧可用网格池并按新词库重建`,
+      )
+      return version
+    } catch (error) {
+      // 对账失败不应阻断补池；本轮继续用当前内存词库补齐数量。
+      this.logger.warn(
+        `词库版本对账失败，本轮继续补池: ${(error as Error).message}`,
+      )
+      return null
+    }
+  }
+
   private async rebuildAvailablePool(): Promise<void> {
     await this.repo.delete({ status: 'available' })
-    await this.redis.del(...DIFFICULTIES.map((diff) => `grid_pool:${diff}`))
+    await this.redis.del(...DIFFICULTIES.map((diff) => poolKey(diff)))
   }
 
   private async rebuildAfterDictionaryUpdate(): Promise<void> {
@@ -234,11 +265,27 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
         )
       }
     }
-    await this.replenishIfNeeded().catch((error: unknown) => {
-      this.logger.warn(
-        `词库更新后重建网格池失败: ${(error as Error).message}`,
-      )
-    })
+    // 其他实例可能正持有补池锁（doReplenish 会直接返回），
+    // 重试直到池版本追上词库版本；避免“立即重建”被静默推迟到 cron。
+    for (let attempt = 0; attempt < REBUILD_MAX_ATTEMPTS; attempt += 1) {
+      try {
+        await this.replenishIfNeeded()
+        const [version, poolVersion] = await Promise.all([
+          this.dictionaryService.currentVersion(),
+          this.redis.get(POOL_VERSION_KEY),
+        ])
+        if (poolVersion === String(version)) return
+      } catch (error) {
+        this.logger.warn(
+          `词库更新后重建网格池失败: ${(error as Error).message}`,
+        )
+      }
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, REBUILD_RETRY_DELAY_MS)
+        timer.unref()
+      })
+    }
+    this.logger.warn('词库更新后网格池仍未追上最新版本，等待下一次定时对账')
   }
 
   private async generateAndStore(difficulty: string): Promise<void> {
@@ -256,6 +303,6 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
       status: 'available',
     })
     await this.repo.save(entity)
-    await this.redis.rpush(`grid_pool:${difficulty}`, entity.id)
+    await this.redis.rpush(poolKey(difficulty), entity.id)
   }
 }
