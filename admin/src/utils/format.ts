@@ -100,6 +100,11 @@ export const AUDIT_ACTION_OPTIONS = [
   'config.publish',
   'config.rollback',
   'config.archive',
+  'report.assign',
+  'report.resolve',
+  'ticket.assign',
+  'ticket.reply',
+  'ticket.status',
 ]
 
 export const AUDIT_TARGET_OPTIONS = [
@@ -108,4 +113,69 @@ export const AUDIT_TARGET_OPTIONS = [
   'sensitive_word',
   'dictionary',
   'config',
+  'report',
+  'ticket',
 ]
+
+
+export const REPORT_STATUS_LABELS: Record<string, string> = {
+  pending: '待处理',
+  processing: '处理中',
+  resolved: '已处理',
+  rejected: '已驳回',
+}
+
+export const REPORT_STATUS_TAGS: Record<string, TagType> = {
+  pending: 'warning',
+  processing: 'primary',
+  resolved: 'success',
+  rejected: 'info',
+}
+
+export const REPORT_TARGET_LABELS: Record<string, string> = {
+  user: '用户',
+  word: '词条',
+  match: '对局',
+  other: '其他',
+}
+
+export const REPORT_REASON_LABELS: Record<string, string> = {
+  abuse: '辱骂',
+  cheat: '作弊',
+  spam: '广告',
+  other: '其他',
+}
+
+export const SUPPORT_PRIORITY_LABELS: Record<string, string> = {
+  low: '低',
+  normal: '普通',
+  high: '高',
+}
+
+export const SUPPORT_PRIORITY_TAGS: Record<string, TagType> = {
+  low: 'info',
+  normal: 'primary',
+  high: 'danger',
+}
+
+export const TICKET_STATUS_LABELS: Record<string, string> = {
+  open: '待处理',
+  processing: '处理中',
+  waiting_user: '等待用户',
+  closed: '已关闭',
+}
+
+export const TICKET_STATUS_TAGS: Record<string, TagType> = {
+  open: 'warning',
+  processing: 'primary',
+  waiting_user: 'success',
+  closed: 'info',
+}
+
+export const TICKET_CATEGORY_LABELS: Record<string, string> = {
+  recharge: '充值',
+  bug: '故障',
+  ban_appeal: '封禁申诉',
+  suggestion: '建议',
+  other: '其他',
+}

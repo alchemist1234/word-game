@@ -8,6 +8,8 @@ import WordApplyDetail from '@/pages/WordApplyDetail.vue'
 import Dictionary from '@/pages/Dictionary.vue'
 import SensitiveWords from '@/pages/SensitiveWords.vue'
 import ConfigCenter from '@/pages/ConfigCenter.vue'
+import Reports from '@/pages/Reports.vue'
+import SupportTickets from '@/pages/SupportTickets.vue'
 import AdminUsers from '@/pages/AdminUsers.vue'
 import AuditLogs from '@/pages/AuditLogs.vue'
 import Security from '@/pages/Security.vue'
@@ -74,6 +76,18 @@ const routes: RouteRecordRaw[] = [
         name: 'configs',
         component: ConfigCenter,
         meta: { title: '配置中心', permission: 'config.read' },
+      },
+      {
+        path: 'reports',
+        name: 'reports',
+        component: Reports,
+        meta: { title: '举报处理', permission: 'report.read' },
+      },
+      {
+        path: 'support-tickets',
+        name: 'support-tickets',
+        component: SupportTickets,
+        meta: { title: '客服工单', permission: 'ticket.read' },
       },
       {
         path: 'admins',

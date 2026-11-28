@@ -224,3 +224,65 @@ export interface ConfigValidationResult {
   ok: boolean
   errors: string[]
 }
+
+
+export type ReportStatus = 'pending' | 'processing' | 'resolved' | 'rejected'
+export type ReportTargetType = 'user' | 'word' | 'match' | 'other'
+export type SupportPriority = 'low' | 'normal' | 'high'
+export type TicketStatus = 'open' | 'processing' | 'waiting_user' | 'closed'
+export type TicketCategory = 'recharge' | 'bug' | 'ban_appeal' | 'suggestion' | 'other'
+
+export interface AdminReportItem {
+  id: number
+  reporterId: number
+  reporterName: string | null
+  targetType: ReportTargetType
+  targetId: string
+  reason: string
+  status: ReportStatus
+  priority: SupportPriority
+  assigneeId: number | null
+  assigneeName: string | null
+  createdAt: string
+  resolvedAt: string | null
+}
+
+export interface AdminReportDetail extends AdminReportItem {
+  detail: string | null
+  evidence: Record<string, unknown> | null
+  resolutionNote: string | null
+  resolvedBy: number | null
+  resolvedByName: string | null
+}
+
+export interface AdminTicketItem {
+  id: number
+  userId: number
+  userName: string | null
+  subject: string
+  category: TicketCategory
+  status: TicketStatus
+  priority: SupportPriority
+  assigneeId: number | null
+  assigneeName: string | null
+  lastMessage: string | null
+  messageCount: number
+  createdAt: string
+  updatedAt: string
+  closedAt: string | null
+}
+
+export interface AdminTicketMessage {
+  id: number
+  senderType: 'user' | 'admin' | 'system'
+  senderName: string | null
+  content: string
+  internal: boolean
+  attachments: unknown[]
+  createdAt: string
+}
+
+export interface AdminTicketDetail extends AdminTicketItem {
+  userPhoneMasked: string | null
+  messages: AdminTicketMessage[]
+}

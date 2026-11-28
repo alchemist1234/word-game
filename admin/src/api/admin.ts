@@ -1,6 +1,10 @@
 import { buildQuery, http } from './client'
 import type {
   AdminLoginResult,
+  AdminReportDetail,
+  AdminReportItem,
+  AdminTicketDetail,
+  AdminTicketItem,
   ConfigNamespace,
   ConfigNamespaceSummary,
   ConfigValidationResult,
@@ -205,6 +209,70 @@ export interface AuditLogQuery {
 export const auditApi = {
   list(query: AuditLogQuery): Promise<PageResult<AuditLogItem>> {
     return http.get<PageResult<AuditLogItem>>(`/audit-logs${buildQuery(query)}`)
+  },
+}
+
+export interface ReportQuery {
+  status?: string
+  targetType?: string
+  priority?: string
+  q?: string
+  page?: number
+  pageSize?: number
+}
+
+export const reportApi = {
+  list(query: ReportQuery): Promise<PageResult<AdminReportItem>> {
+    return http.get<PageResult<AdminReportItem>>(`/reports${buildQuery(query)}`)
+  },
+  detail(id: number): Promise<AdminReportDetail> {
+    return http.get<AdminReportDetail>(`/reports/${id}`)
+  },
+  take(id: number): Promise<AdminReportDetail> {
+    return http.post<AdminReportDetail>(`/reports/${id}/take`)
+  },
+  resolve(
+    id: number,
+    status: 'resolved' | 'rejected',
+    note?: string,
+  ): Promise<AdminReportDetail> {
+    return http.post<AdminReportDetail>(`/reports/${id}/resolve`, { status, note })
+  },
+}
+
+export interface TicketQuery {
+  status?: string
+  category?: string
+  priority?: string
+  q?: string
+  page?: number
+  pageSize?: number
+}
+
+export const supportTicketApi = {
+  list(query: TicketQuery): Promise<PageResult<AdminTicketItem>> {
+    return http.get<PageResult<AdminTicketItem>>(
+      `/support/tickets${buildQuery(query)}`,
+    )
+  },
+  detail(id: number): Promise<AdminTicketDetail> {
+    return http.get<AdminTicketDetail>(`/support/tickets/${id}`)
+  },
+  take(id: number): Promise<AdminTicketDetail> {
+    return http.post<AdminTicketDetail>(`/support/tickets/${id}/take`)
+  },
+  reply(
+    id: number,
+    content: string,
+    internal: boolean,
+  ): Promise<AdminTicketDetail> {
+    return http.post<AdminTicketDetail>(`/support/tickets/${id}/messages`, {
+      content,
+      internal,
+    })
+  },
+  setStatus(id: number, status: string): Promise<AdminTicketDetail> {
+    return http.post<AdminTicketDetail>(`/support/tickets/${id}/status`, { status })
   },
 }
 
