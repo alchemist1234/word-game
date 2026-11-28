@@ -286,3 +286,64 @@ export interface AdminTicketDetail extends AdminTicketItem {
   userPhoneMasked: string | null
   messages: AdminTicketMessage[]
 }
+
+
+export interface AdminPlayerItem {
+  id: number
+  nickname: string | null
+  phoneMasked: string | null
+  level: number
+  rankTier: number
+  rankScore: number
+  coins: number
+  diamonds: number
+  stamina: number
+  restricted: boolean
+  createdAt: string
+}
+
+export interface AdminPlayerRestriction {
+  id: number
+  type: 'ban' | 'login_block' | 'mute'
+  reason: string
+  status: 'active' | 'revoked'
+  startsAt: string
+  endsAt: string | null
+  createdAt: string
+  createdByName: string | null
+  revokedAt: string | null
+  revokedByName: string | null
+}
+
+export interface AdminPlayerNote {
+  id: number
+  content: string
+  createdAt: string
+  adminName: string | null
+}
+
+export interface AdminPlayerDetail extends AdminPlayerItem {
+  chapterCurrent: number
+  exp: number
+  authPlatforms: string[]
+  collectedWords: number
+  levelsCleared: number
+  recentMatches: Array<{
+    id: string
+    mode: string
+    status: string
+    score: number
+    rank: number
+    maxCombo: number
+    startedAt: string
+    endedAt: string | null
+  }>
+  recentDaily: Array<{
+    date: string
+    score: number
+    maxCombo: number
+    foundCount: number
+  }>
+  restrictions: AdminPlayerRestriction[]
+  notes: AdminPlayerNote[]
+}

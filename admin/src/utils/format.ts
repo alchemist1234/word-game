@@ -105,6 +105,11 @@ export const AUDIT_ACTION_OPTIONS = [
   'ticket.assign',
   'ticket.reply',
   'ticket.status',
+  'user.restrict',
+  'user.restrict_revoke',
+  'user.nickname',
+  'user.force_logout',
+  'user.note',
 ]
 
 export const AUDIT_TARGET_OPTIONS = [
@@ -115,6 +120,7 @@ export const AUDIT_TARGET_OPTIONS = [
   'config',
   'report',
   'ticket',
+  'user',
 ]
 
 
@@ -178,4 +184,16 @@ export const TICKET_CATEGORY_LABELS: Record<string, string> = {
   ban_appeal: '封禁申诉',
   suggestion: '建议',
   other: '其他',
+}
+
+
+export const RESTRICTION_TYPE_LABELS: Record<string, string> = {
+  ban: '封禁',
+  login_block: '登录限制',
+  mute: '禁言',
+}
+
+export const RESTRICTION_STATUS_LABELS: Record<string, string> = {
+  active: '生效中',
+  revoked: '已解除',
 }

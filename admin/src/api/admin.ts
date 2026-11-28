@@ -1,6 +1,8 @@
 import { buildQuery, http } from './client'
 import type {
   AdminLoginResult,
+  AdminPlayerDetail,
+  AdminPlayerItem,
   AdminReportDetail,
   AdminReportItem,
   AdminTicketDetail,
@@ -209,6 +211,50 @@ export interface AuditLogQuery {
 export const auditApi = {
   list(query: AuditLogQuery): Promise<PageResult<AuditLogItem>> {
     return http.get<PageResult<AuditLogItem>>(`/audit-logs${buildQuery(query)}`)
+  },
+}
+
+export interface PlayerQuery {
+  q?: string
+  status?: string
+  page?: number
+  pageSize?: number
+}
+
+export interface CreateRestrictionPayload {
+  type: 'ban' | 'login_block'
+  reason: string
+  durationHours?: number
+}
+
+export const playerUserApi = {
+  list(query: PlayerQuery): Promise<PageResult<AdminPlayerItem>> {
+    return http.get<PageResult<AdminPlayerItem>>(`/users${buildQuery(query)}`)
+  },
+  detail(id: number): Promise<AdminPlayerDetail> {
+    return http.get<AdminPlayerDetail>(`/users/${id}`)
+  },
+  restrict(id: number, payload: CreateRestrictionPayload): Promise<AdminPlayerDetail> {
+    return http.post<AdminPlayerDetail>(`/users/${id}/restrictions`, payload)
+  },
+  revokeRestriction(
+    id: number,
+    restrictionId: number,
+    reason?: string,
+  ): Promise<AdminPlayerDetail> {
+    return http.post<AdminPlayerDetail>(
+      `/users/${id}/restrictions/${restrictionId}/revoke`,
+      reason ? { reason } : {},
+    )
+  },
+  rename(id: number, nickname: string): Promise<AdminPlayerDetail> {
+    return http.patch<AdminPlayerDetail>(`/users/${id}/nickname`, { nickname })
+  },
+  forceLogout(id: number): Promise<AdminPlayerDetail> {
+    return http.post<AdminPlayerDetail>(`/users/${id}/force-logout`)
+  },
+  addNote(id: number, content: string): Promise<AdminPlayerDetail> {
+    return http.post<AdminPlayerDetail>(`/users/${id}/notes`, { content })
   },
 }
 
