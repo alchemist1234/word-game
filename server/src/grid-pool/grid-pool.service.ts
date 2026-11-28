@@ -36,7 +36,7 @@ return 0
 const DIFFICULTIES = ['easy', 'standard', 'hard'] as const
 const ACQUIRE_MAX_ATTEMPTS = 10
 const RECONCILE_PASSES = 2
-const REBUILD_MAX_ATTEMPTS = 6
+const REBUILD_MAX_ATTEMPTS = 36
 const REBUILD_RETRY_DELAY_MS = 5_000
 
 function poolKey(difficulty: string): string {
@@ -184,6 +184,7 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
       for (let pass = 0; pass < RECONCILE_PASSES; pass += 1) {
         if (lockLost) break
         const version = await this.reconcileDictionaryVersion()
+        if (version === 'empty') break
         for (const diff of DIFFICULTIES) {
           if (lockLost) break
           const count = await this.redis.llen(poolKey(diff))
@@ -201,7 +202,17 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
             )
           }
         }
-        if (version === null) break
+        if (typeof version !== 'number') {
+          // 对账瞬时失败：本轮补池后进入下一轮重试；两轮都失败再交给 cron。
+          if (
+            version === null &&
+            !lockLost &&
+            pass < RECONCILE_PASSES - 1
+          ) {
+            continue
+          }
+          break
+        }
         let latest: number | null = null
         try {
           latest = await this.dictionaryService.currentVersion()
@@ -225,15 +236,16 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async reconcileDictionaryVersion(): Promise<number | null> {
+  private async reconcileDictionaryVersion(): Promise<
+    number | 'empty' | null
+  > {
     try {
       const version = await this.dictionaryService.syncIfStale()
       const poolVersion = await this.redis.get(POOL_VERSION_KEY)
       if (poolVersion === String(version)) return version
-      const { words } = await this.dictionaryService.loadAll()
-      if (words.length === 0) {
+      if (this.dictionaryService.wordCount() === 0) {
         this.logger.warn(`词库版本 ${version} 但词库为空，跳过网格池重建`)
-        return null
+        return 'empty'
       }
       await this.rebuildAvailablePool()
       await this.redis.set(POOL_VERSION_KEY, String(version))
@@ -280,6 +292,7 @@ export class GridPoolService implements OnModuleInit, OnModuleDestroy {
           `词库更新后重建网格池失败: ${(error as Error).message}`,
         )
       }
+      if (attempt === REBUILD_MAX_ATTEMPTS - 1) break
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, REBUILD_RETRY_DELAY_MS)
         timer.unref()

@@ -158,9 +158,13 @@ export class DictionaryService implements OnModuleInit, OnModuleDestroy {
     const existing = await this.redis.get(DICTIONARY_VERSION_KEY)
     if (existing === null) {
       await this.redis.set(DICTIONARY_VERSION_KEY, '1', 'NX')
+      // NX 可能被其他实例抢先写成更高版本，回读避免返回过期值导致版本回退。
+      const createdRaw = await this.redis.get(DICTIONARY_VERSION_KEY)
+      const created = Number(createdRaw)
+      const version = Number.isFinite(created) && created > 0 ? created : 1
       // 版本键丢失时不要掩盖本地缓存已落后的状态；交给 syncIfStale 重载。
-      if (this.loadedVersion === 0) this.loadedVersion = 1
-      return 1
+      if (this.loadedVersion === 0) this.loadedVersion = version
+      return version
     }
     const parsed = Number(existing)
     const version = Number.isFinite(parsed) && parsed > 0 ? parsed : 1
@@ -259,11 +263,17 @@ export class DictionaryService implements OnModuleInit, OnModuleDestroy {
   private async drainRemoteUpdates(
     first: DictionaryUpdatedMessage,
   ): Promise<void> {
-    let current: DictionaryUpdatedMessage | null = first
-    while (current) {
-      await this.doSync(current)
-      current = this.pendingRemote
-      this.pendingRemote = null
+    try {
+      let current: DictionaryUpdatedMessage | null = first
+      while (current) {
+        await this.doSync(current)
+        current = this.pendingRemote
+        this.pendingRemote = null
+      }
+    } catch (error) {
+      // 同步失败时保留已合并的待处理消息，下个防抖周期重试。
+      if (this.pendingRemote) this.scheduleRemoteUpdate(this.pendingRemote)
+      throw error
     }
   }
 

@@ -54,6 +54,7 @@ function makeService(options: {
   const dictionary = {
     syncIfStale: jest.fn(async () => options.dictionaryVersion),
     currentVersion: jest.fn(async () => options.dictionaryVersion),
+    wordCount: jest.fn(() => 1),
     loadAll: jest.fn(async () => ({ words: [{ word: '测试' }], trie: {} })),
   }
   return {
