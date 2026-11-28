@@ -30,6 +30,7 @@
 | `doc/运营管理端-实施记录.md` | 管理端 P0 已完成项、实现决策、启动与验收 | 管理端运维/继续迭代 |
 | `doc/运营管理端-P1实施记录.md` | 管理端 P1 批次一（RBAC + TOTP）、接口/配置/验证与后续批次 | 继续 P1 前必读 |
 | `doc/运营管理端-P2实施记录.md` | 管理端 P2 批次一（配置中心：版本/校验/发布/回滚） | 改配置/玩法参数前必读 |
+| `doc/运营管理端-P3实施记录.md` | 管理端 P3 批次一（举报 + 客服工单） | 改客服/举报流程前必读 |
 
 
 ---
@@ -88,6 +89,7 @@ word-game/
     │   ├── sensitive-word/  # 敏感词内存索引（DB 为准，管理端维护）
     │   ├── admin/           # ★ 运营管理端 API（/api/admin，独立 JWT/Guard/审计）
     │   ├── config/          # 配置中心运行时（发布版本优先，回退文件默认值）
+    │   ├── support/         # 举报/客服工单（玩家提交 + 运营处理）
     │   ├── migrations/      # TypeORM migration（0007 AdminFoundation）
     │   └── scripts/         # import-dict / create-admin
     └── package.json
