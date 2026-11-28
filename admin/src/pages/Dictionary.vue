@@ -9,7 +9,7 @@
           :loading="refreshing"
           @click="refreshCache"
         >
-          重建词库缓存
+          重建词库并刷新网格池
         </el-button>
         <el-button :loading="loading" @click="load">刷新</el-button>
       </template>
@@ -204,8 +204,8 @@ function openDetail(row: DictionaryItem): void {
 async function refreshCache(): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      '将重建本实例的内存词库索引，多实例部署需逐个刷新。确认继续？',
-      '重建词库缓存',
+      '将重建所有实例的内存词库索引并重建网格池；进行中的对局不受影响。确认继续？',
+      '重建词库并刷新网格池',
       { type: 'warning', confirmButtonText: '确认重建', cancelButtonText: '取消' },
     )
   } catch {
@@ -214,7 +214,10 @@ async function refreshCache(): Promise<void> {
   refreshing.value = true
   try {
     const result = await dictionaryApi.refresh()
-    ElMessage.success(`词库缓存已重建，共 ${result.words} 条`)
+    const versionText = result.version ? `（版本 ${result.version}）` : ''
+    ElMessage.success(
+      `词库缓存已重建${versionText}，共 ${result.words} 条；网格池正在后台重建`,
+    )
   } catch (error) {
     ElMessage.error(errorText(error, '重建词库缓存失败'))
   } finally {

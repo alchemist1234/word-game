@@ -165,7 +165,7 @@ async function main(): Promise<void> {
     throw new Error(`导入后词库数量异常：${total} < ${dictWords.length}`)
   }
   console.log(
-    '提示：网格池中的旧网格仍保留生成时的潜在词快照；如需让新词立即参与，请清空 grid_pool 可用网格与 Redis grid_pool:* 队列后重建。',
+    '提示：导入完成后请在管理端「词库查询 → 重建词库并刷新网格池」；服务无需重启，旧可用网格会被自动替换（进行中的对局不受影响）。',
   )
   const meaningRatio = meaningCount / Math.max(1, total)
   if (meaningRatio < 0.8) {

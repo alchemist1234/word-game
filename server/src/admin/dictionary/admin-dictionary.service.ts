@@ -78,18 +78,20 @@ export class AdminDictionaryService {
   async refresh(
     principal: AdminPrincipal,
     meta: AdminRequestAuditMeta,
-  ): Promise<{ ok: true; words: number }> {
-    await this.dictionaryService.refresh()
+  ): Promise<{ ok: true; words: number; version: number }> {
+    const version = await this.dictionaryService.refresh({
+      immediatePoolRebuild: true,
+    })
     const words = this.dictionaryService.wordCount()
     await this.auditService.log(null, {
       adminId: principal.id,
       actorName: principal.username,
       action: 'dictionary.refresh',
       targetType: 'dictionary',
-      after: { words },
+      after: { words, version, gridPoolRebuild: 'immediate' },
       ip: meta.ip,
       userAgent: meta.userAgent,
     })
-    return { ok: true, words }
+    return { ok: true, words, version }
   }
 }

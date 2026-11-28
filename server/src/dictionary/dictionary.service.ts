@@ -1,23 +1,78 @@
-import { Injectable, OnModuleInit } from '@nestjs/common'
+import {
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
+import Redis from 'ioredis'
+import { randomUUID } from 'node:crypto'
 import { DictionaryEntity } from './dictionary.entity'
 import { Trie } from '../grid-gen/trie'
 import type { DictWord, Rarity } from '../grid-gen/types'
+import { REDIS_TOKEN } from '../common/redis.module'
+import { config } from '../common/config'
+
+export const DICTIONARY_VERSION_KEY = 'dictionary:version'
+/** 词库更新广播频道；带 keyPrefix，避免共享 Redis 的不同环境串台 */
+const DICTIONARY_UPDATED_CHANNEL = `${config.redis.keyPrefix ?? ''}dictionary:updated`
+
+interface DictionaryUpdatedMessage {
+  version: number
+  origin: string
+  immediatePoolRebuild: boolean
+}
+
+type DictionaryUpdatedListener = (
+  version: number,
+  immediatePoolRebuild: boolean,
+) => void
 
 @Injectable()
-export class DictionaryService implements OnModuleInit {
+export class DictionaryService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(DictionaryService.name)
+  private readonly instanceId = randomUUID()
+  private readonly listeners = new Set<DictionaryUpdatedListener>()
   private cache = new Map<string, DictWord>()
   private words: DictWord[] = []
   private trie: Trie | null = null
+  /** 本实例内存词库对应的共享版本 */
+  private loadedVersion = 0
+  private subscriber: Redis | null = null
+  private syncing: Promise<void> | null = null
 
   constructor(
     @InjectRepository(DictionaryEntity)
     private readonly repo: Repository<DictionaryEntity>,
+    @Inject(REDIS_TOKEN) private readonly redis: Redis,
   ) {}
 
   async onModuleInit(): Promise<void> {
     await this.loadAll()
+    await this.ensureVersion()
+    await this.subscribeUpdates()
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    const sub = this.subscriber
+    this.subscriber = null
+    if (!sub) return
+    try {
+      await sub.unsubscribe(DICTIONARY_UPDATED_CHANNEL)
+    } catch (error) {
+      this.logger.warn(`取消词库更新订阅失败: ${(error as Error).message}`)
+    }
+    sub.disconnect()
+  }
+
+  /** 注册词库更新回调；返回取消注册函数 */
+  onUpdated(listener: DictionaryUpdatedListener): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
   }
 
   /** 内存查询（同步），O(1) -- 迭代5优化：从 PG 查询改为内存 Map */
@@ -34,9 +89,140 @@ export class DictionaryService implements OnModuleInit {
     return { words: this.words, trie: this.trie! }
   }
 
-  /** 热刷新：自动入库后重建内存索引并原子替换（迭代9-1） */
-  async refresh(): Promise<void> {
+  /**
+   * 热刷新：重建内存索引，递增共享版本并广播。
+   * immediatePoolRebuild=true 时各实例尽快重建网格池；
+   * 词条增量（如审核通过）用默认 false，由网格池定时对账，避免频繁重建。
+   */
+  async refresh(
+    options: { immediatePoolRebuild?: boolean } = {},
+  ): Promise<number> {
     await this.reload()
+    const version = await this.redis.incr(DICTIONARY_VERSION_KEY)
+    this.loadedVersion = version
+    const immediatePoolRebuild = options.immediatePoolRebuild === true
+    // 始终广播：其他实例需要尽快同步内存词库（否则新词按 common 计分）。
+    // immediatePoolRebuild=false 时只同步缓存，网格池交给定时对账。
+    const message: DictionaryUpdatedMessage = {
+      version,
+      origin: this.instanceId,
+      immediatePoolRebuild,
+    }
+    await this.redis.publish(
+      DICTIONARY_UPDATED_CHANNEL,
+      JSON.stringify(message),
+    )
+    this.notify(version, immediatePoolRebuild)
+    return version
+  }
+
+  /** 共享词库版本（以 Redis 为准，多实例一致） */
+  async currentVersion(): Promise<number> {
+    const raw = await this.redis.get(DICTIONARY_VERSION_KEY)
+    if (raw === null) {
+      await this.ensureVersion()
+      return this.loadedVersion
+    }
+    const version = Number(raw)
+    return Number.isFinite(version) && version > 0 ? version : 1
+  }
+
+  /** 共享版本已变化时重载本地缓存（兜底 pub/sub 丢消息） */
+  async syncIfStale(): Promise<number> {
+    const version = await this.currentVersion()
+    if (version !== this.loadedVersion) {
+      this.logger.log(
+        `词库版本 ${this.loadedVersion} -> ${version}，重载内存词库`,
+      )
+      await this.reload()
+      this.loadedVersion = version
+      this.notify(version, false)
+    }
+    return version
+  }
+
+  private async ensureVersion(): Promise<void> {
+    const existing = await this.redis.get(DICTIONARY_VERSION_KEY)
+    if (existing === null) {
+      await this.redis.set(DICTIONARY_VERSION_KEY, '1', 'NX')
+      this.loadedVersion = 1
+      return
+    }
+    const version = Number(existing)
+    this.loadedVersion =
+      Number.isFinite(version) && version > 0 ? version : 1
+  }
+
+  private async subscribeUpdates(): Promise<void> {
+    try {
+      const sub = this.redis.duplicate()
+      this.subscriber = sub
+      sub.on('error', (error: Error) => {
+        this.logger.warn(`词库更新订阅连接异常: ${error.message}`)
+      })
+      sub.on('message', (channel: string, payload: string) => {
+        if (channel !== DICTIONARY_UPDATED_CHANNEL) return
+        const message = this.parseMessage(payload)
+        if (!message || message.origin === this.instanceId) return
+        void this.applyRemoteUpdate(message)
+      })
+      await sub.subscribe(DICTIONARY_UPDATED_CHANNEL)
+    } catch (error) {
+      this.logger.warn(
+        `订阅词库更新失败（依赖定时对账兜底）: ${(error as Error).message}`,
+      )
+    }
+  }
+
+  private parseMessage(payload: string): DictionaryUpdatedMessage | null {
+    try {
+      const parsed: unknown = JSON.parse(payload)
+      if (typeof parsed !== 'object' || parsed === null) return null
+      const record = parsed as Record<string, unknown>
+      const version = Number(record.version)
+      const origin = typeof record.origin === 'string' ? record.origin : ''
+      if (!Number.isFinite(version) || version <= 0 || origin.length === 0) {
+        return null
+      }
+      return {
+        version,
+        origin,
+        immediatePoolRebuild: record.immediatePoolRebuild === true,
+      }
+    } catch (error) {
+      this.logger.warn(`忽略无法解析的词库更新消息: ${(error as Error).message}`)
+      return null
+    }
+  }
+
+  private async applyRemoteUpdate(
+    message: DictionaryUpdatedMessage,
+  ): Promise<void> {
+    if (this.syncing) return this.syncing
+    this.syncing = this.doSync(message).finally(() => {
+      this.syncing = null
+    })
+    return this.syncing
+  }
+
+  private async doSync(message: DictionaryUpdatedMessage): Promise<void> {
+    const latest = await this.currentVersion()
+    if (latest !== this.loadedVersion) {
+      await this.reload()
+      this.loadedVersion = latest
+    }
+    this.logger.log(`词库已同步至版本 ${this.loadedVersion}`)
+    this.notify(this.loadedVersion, message.immediatePoolRebuild)
+  }
+
+  private notify(version: number, immediatePoolRebuild: boolean): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(version, immediatePoolRebuild)
+      } catch (error) {
+        this.logger.warn(`词库更新回调失败: ${(error as Error).message}`)
+      }
+    }
   }
 
   /** 当前内存词库条目数（管理端缓存重建回执） */

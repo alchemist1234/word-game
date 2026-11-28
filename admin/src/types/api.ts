@@ -183,6 +183,8 @@ export interface DashboardTrends {
 export interface RefreshResult {
   ok: true
   words: number
+  /** 词库版本（敏感词刷新等接口不返回） */
+  version?: number
 }
 
 export type ConfigNamespace = 'levels' | 'items' | 'achievements' | 'ai_levels'
