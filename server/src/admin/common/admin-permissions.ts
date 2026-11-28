@@ -45,6 +45,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<string>> = {
     'user.ban',
     'user.nickname',
     'user.force_logout',
+    'user.note',
   ]),
   economy_operator: new Set<AdminPermission>([
     'dashboard.read',

@@ -10,6 +10,7 @@ import { JwtService } from '@nestjs/jwt'
 import { UserEntity } from '../user/user.entity'
 import { UserAuthEntity } from '../user/user-auth.entity'
 import { config } from '../common/config'
+import { UserStateService } from '../user/user-state.service'
 
 const MOCK_SMS_CODE = '1234' // mock 验证码（技术债 #7，迭代10接真实短信）
 const JWT_SECRET = config.jwtSecret
@@ -22,6 +23,7 @@ export class AuthService {
     @InjectRepository(UserAuthEntity)
     private readonly authRepo: Repository<UserAuthEntity>,
     private readonly jwtService: JwtService,
+    private readonly userState: UserStateService,
   ) {}
 
   /** H5 手机号登录（mock 验证码） */
@@ -49,6 +51,8 @@ export class AuthService {
     if (auth) {
       user = await this.userRepo.findOne({ where: { id: auth.userId } })
       if (!user) throw new NotFoundException('用户数据缺失')
+      // 封禁/登录限制在签发 token 前实时校验（不走缓存）
+      await this.userState.assertCanLogin(user.id)
     } else {
       // 新建用户（8b：初始经济，避免提示等道具因 0 金币始终失败）
       user = this.userRepo.create({
@@ -63,7 +67,7 @@ export class AuthService {
     }
 
     const token = this.jwtService.sign(
-      { userId: user.id, platform },
+      { userId: user.id, platform, ver: user.tokenVersion ?? 0 },
       { secret: JWT_SECRET, expiresIn: '7d' },
     )
     return {

@@ -41,6 +41,7 @@ describe('EconomyService stamina rules', () => {
       stamina: 20,
       staminaUpdatedAt: new Date(),
       chapterCurrent: 1,
+    tokenVersion: 0,
       createdAt: new Date(),
     }
     const { service, repo } = createService(user)
@@ -64,6 +65,7 @@ describe('EconomyService stamina rules', () => {
       stamina: 4,
       staminaUpdatedAt: new Date(Date.now() - 2 * 60 * 60 * 1000),
       chapterCurrent: 1,
+    tokenVersion: 0,
       createdAt: new Date(),
     }
     const { service } = createService(user)

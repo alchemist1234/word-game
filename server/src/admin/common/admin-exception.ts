@@ -128,6 +128,20 @@ export const adminErrors = {
       'MFA_CONFIG_INVALID',
       '二次验证配置异常，请联系超级管理员重置',
     ),
+  playerNotFound: () =>
+    new AdminException(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', '玩家不存在'),
+  restrictionNotFound: () =>
+    new AdminException(
+      HttpStatus.NOT_FOUND,
+      'USER_RESTRICTION_NOT_FOUND',
+      '限制记录不存在',
+    ),
+  restrictionNotActive: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'USER_RESTRICTION_NOT_ACTIVE',
+      '该限制已解除或已过期',
+    ),
   reportNotFound: () =>
     new AdminException(HttpStatus.NOT_FOUND, 'REPORT_NOT_FOUND', '举报不存在'),
   reportStateConflict: () =>

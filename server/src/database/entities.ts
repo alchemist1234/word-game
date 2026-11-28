@@ -30,6 +30,8 @@ import { ConfigVersionEntity } from '../config/config-version.entity'
 import { ReportEntity } from '../support/report.entity'
 import { SupportTicketEntity } from '../support/support-ticket.entity'
 import { TicketMessageEntity } from '../support/ticket-message.entity'
+import { UserRestrictionEntity } from '../user/user-restriction.entity'
+import { AdminUserNoteEntity } from '../admin/user/admin-user-note.entity'
 
 export const entities = [
   DictionaryEntity,
@@ -64,4 +66,6 @@ export const entities = [
   ReportEntity,
   SupportTicketEntity,
   TicketMessageEntity,
+  UserRestrictionEntity,
+  AdminUserNoteEntity,
 ]

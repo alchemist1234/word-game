@@ -47,6 +47,7 @@ export const ADMIN_PERMISSIONS = [
   'user.ban',
   'user.nickname',
   'user.force_logout',
+  'user.note',
   // 经济
   'economy.read',
   'economy.adjust',
@@ -96,6 +97,7 @@ export const ADMIN_PERMISSION_NAMES: Record<AdminPermission, string> = {
   'user.ban': '封禁/解封用户',
   'user.nickname': '修改用户昵称',
   'user.force_logout': '强制用户下线',
+  'user.note': '添加用户备注',
   'economy.read': '查看经济数据',
   'economy.adjust': '调整货币/体力',
   'economy.approve_large': '复核大额调整',

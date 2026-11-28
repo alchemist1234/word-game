@@ -51,6 +51,10 @@ export class UserEntity {
   @Column({ type: 'int', default: 1 })
   chapterCurrent!: number
 
+  /** 强制下线/封禁时 +1，JWT 中的 ver 必须一致 */
+  @Column({ type: 'int', default: 0 })
+  tokenVersion!: number
+
   @CreateDateColumn()
   createdAt!: Date
 }

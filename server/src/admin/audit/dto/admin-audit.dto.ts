@@ -19,6 +19,7 @@ export const AUDIT_TARGET_TYPES = [
   'config',
   'report',
   'ticket',
+  'user',
 ] as const
 
 export class AdminAuditQueryDto extends AdminPageQueryDto {

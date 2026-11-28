@@ -8,6 +8,7 @@ import { AdminDashboardModule } from './dashboard/admin-dashboard.module'
 import { AdminAuditModule } from './audit/admin-audit.module'
 import { AdminConfigModule } from './config/admin-config.module'
 import { AdminSupportModule } from './support/admin-support.module'
+import { AdminPlayerModule } from './user/admin-player.module'
 
 /** 运营管理端 P0 总模块（前缀 /api/admin） */
 @Module({
@@ -21,6 +22,7 @@ import { AdminSupportModule } from './support/admin-support.module'
     AdminAuditModule,
     AdminConfigModule,
     AdminSupportModule,
+    AdminPlayerModule,
   ],
 })
 export class AdminModule {}

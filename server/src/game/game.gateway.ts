@@ -12,6 +12,7 @@ import type { WebSocket } from 'ws'
 import type { IncomingMessage } from 'http'
 import { GameService } from './game.service'
 import { MatchService } from '../match/match.service'
+import { UserStateService } from '../user/user-state.service'
 import type { CellPos } from '../grid-gen/types'
 import {
   MAX_GRID_SIZE,
@@ -23,8 +24,8 @@ import {
   WS_RATE_WINDOW_MS,
   WS_SUBMIT_WORD_LIMIT,
 } from '../common/validation'
-/** client -> userId 映射（单实例，迭代6多实例时改 Redis） */
-const clientData = new WeakMap<WebSocket, { userId: number }>()
+/** client -> 身份映射（单实例，迭代6多实例时改 Redis） */
+const clientData = new WeakMap<WebSocket, { userId: number; tokenVersion: number }>()
 
 /**
  * WebSocket 网关（迭代5：划词判定优化 + 迭代6：对战广播/断线）
@@ -48,14 +49,15 @@ export class GameGateway
     private readonly jwtService: JwtService,
     @Inject(forwardRef(() => MatchService))
     private readonly matchService: MatchService,
+    private readonly userState: UserStateService,
   ) {}
 
   afterInit(): void {
     this.logger.log('WebSocket Gateway initialized at /api/game/ws')
   }
 
-  /** 连接时验 JWT（token 从 query 参数取） */
-  handleConnection(client: WebSocket, req?: IncomingMessage): void {
+  /** 连接时验 JWT（token 从 query 参数取），并校验封禁 / tokenVersion */
+  async handleConnection(client: WebSocket, req?: IncomingMessage): Promise<void> {
     try {
       const url = new URL(req?.url ?? '', 'http://localhost')
       const token = url.searchParams.get('token')
@@ -66,10 +68,25 @@ export class GameGateway
       const payload = this.jwtService.verify<{
         userId: number
         platform: string
+        ver?: number
       }>(token)
-            // bigint 列经 JWT 为字符串，统一转数字（否则 Map key 类型不一致广播失配）
+      // bigint 列经 JWT 为字符串，统一转数字（否则 Map key 类型不一致广播失配）
       const userId = Number(payload.userId)
-      clientData.set(client, { userId })
+      const state = await this.userState.getState(userId)
+      if (!state.exists) {
+        client.close(4001, 'invalid token')
+        return
+      }
+      if (state.banned) {
+        client.close(4003, 'banned')
+        return
+      }
+      const tokenVersion = Number(payload.ver ?? 0)
+      if (tokenVersion !== state.tokenVersion) {
+        client.close(4001, 'stale token')
+        return
+      }
+      clientData.set(client, { userId, tokenVersion })
       this.matchService.registerClient(userId, client)
       this.logger.log(`Client connected: userId=${payload.userId}`)
     } catch {
@@ -104,6 +121,21 @@ export class GameGateway
     const data = clientData.get(client)
     if (!data) {
       return { event: 'error', data: { message: 'unauthorized' } }
+    }
+    const state = await this.userState.getState(data.userId)
+    if (state.banned) {
+      client.close(4003, 'banned')
+      return {
+        event: 'error',
+        data: { code: 'USER_BANNED', message: '账号已被封禁' },
+      }
+    }
+    if (data.tokenVersion !== state.tokenVersion) {
+      client.close(4001, 'stale token')
+      return {
+        event: 'error',
+        data: { code: 'UNAUTHORIZED', message: '登录状态已失效，请重新登录' },
+      }
     }
     const message = this.unwrapMessage<{
       sid: string
