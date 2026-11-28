@@ -128,6 +128,44 @@ export const adminErrors = {
       'MFA_CONFIG_INVALID',
       '二次验证配置异常，请联系超级管理员重置',
     ),
+  mailNotFound: () =>
+    new AdminException(HttpStatus.NOT_FOUND, 'MAIL_NOT_FOUND', '邮件不存在'),
+  mailNotEditable: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'MAIL_NOT_EDITABLE',
+      '只有草稿/定时邮件可以编辑或取消',
+    ),
+  announcementNotFound: () =>
+    new AdminException(
+      HttpStatus.NOT_FOUND,
+      'ANNOUNCEMENT_NOT_FOUND',
+      '公告不存在',
+    ),
+  announcementNotEditable: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'ANNOUNCEMENT_NOT_EDITABLE',
+      '只有草稿公告可以编辑',
+    ),
+  economyLedgerNotFound: () =>
+    new AdminException(
+      HttpStatus.NOT_FOUND,
+      'ECONOMY_LEDGER_NOT_FOUND',
+      '流水记录不存在',
+    ),
+  economyAdjustmentNotPending: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'ECONOMY_ADJUSTMENT_NOT_PENDING',
+      '该调整不在待复核状态',
+    ),
+  economySelfApproval: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'ECONOMY_SELF_APPROVAL',
+      '不能复核自己发起的调整',
+    ),
   playerNotFound: () =>
     new AdminException(HttpStatus.NOT_FOUND, 'USER_NOT_FOUND', '玩家不存在'),
   restrictionNotFound: () =>

@@ -38,6 +38,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<string>> = {
     'ticket.read',
     'analytics.read',
     'analytics.export',
+    'announcement.read',
   ]),
   user_operator: new Set<AdminPermission>([
     'dashboard.read',
@@ -46,6 +47,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<string>> = {
     'user.nickname',
     'user.force_logout',
     'user.note',
+    'user.mail',
   ]),
   economy_operator: new Set<AdminPermission>([
     'dashboard.read',
@@ -64,6 +66,8 @@ const LEGACY_ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<string>> = {
     'activity.read',
     'activity.manage',
     'redeem.manage',
+    'announcement.read',
+    'announcement.manage',
   ]),
   support: new Set<AdminPermission>([
     'dashboard.read',
@@ -72,6 +76,7 @@ const LEGACY_ROLE_PERMISSIONS: Record<AdminRole, ReadonlySet<string>> = {
     'report.handle',
     'ticket.read',
     'ticket.handle',
+    'announcement.read',
   ]),
 }
 

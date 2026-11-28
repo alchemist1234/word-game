@@ -9,6 +9,9 @@ import { AdminAuditModule } from './audit/admin-audit.module'
 import { AdminConfigModule } from './config/admin-config.module'
 import { AdminSupportModule } from './support/admin-support.module'
 import { AdminPlayerModule } from './user/admin-player.module'
+import { AdminEconomyModule } from './economy/admin-economy.module'
+import { AdminMailModule } from './mail/admin-mail.module'
+import { AdminAnnouncementModule } from './announcement/admin-announcement.module'
 
 /** 运营管理端 P0 总模块（前缀 /api/admin） */
 @Module({
@@ -23,6 +26,9 @@ import { AdminPlayerModule } from './user/admin-player.module'
     AdminConfigModule,
     AdminSupportModule,
     AdminPlayerModule,
+    AdminEconomyModule,
+    AdminMailModule,
+    AdminAnnouncementModule,
   ],
 })
 export class AdminModule {}

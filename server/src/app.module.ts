@@ -23,6 +23,8 @@ import { AchievementModule } from './achievement/achievement.module'
 import { WordApplyModule } from './word-apply/word-apply.module'
 import { AdminModule } from './admin/admin.module'
 import { SupportModule } from './support/support.module'
+import { MailModule } from './mail/mail.module'
+import { AnnouncementModule } from './announcement/announcement.module'
 import { OutboxModule } from './outbox/outbox.module'
 import { HealthModule } from './health/health.module'
 import { RateLimitGuard } from './common/rate-limit.guard'
@@ -64,6 +66,8 @@ import { entities as entityList } from './database/entities'
     HealthModule,
     AdminModule,
     SupportModule,
+    MailModule,
+    AnnouncementModule,
   ],
   providers: [
     {

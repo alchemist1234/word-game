@@ -97,6 +97,14 @@ export const config = {
     password: process.env.REDIS_PASSWORD || undefined,
     keyPrefix: process.env.REDIS_KEY_PREFIX || '',
   },
+  economy: {
+    // 超过阈值的管理端调整需要第二位管理员复核
+    adminApproval: {
+      coins: positiveInt(process.env.ADMIN_ECON_APPROVAL_COINS, 100000),
+      diamonds: positiveInt(process.env.ADMIN_ECON_APPROVAL_DIAMONDS, 10000),
+      stamina: positiveInt(process.env.ADMIN_ECON_APPROVAL_STAMINA, 5),
+    },
+  },
   wordApply: {
     threshold: positiveInt(process.env.WORD_APPLY_AUTO_MERGE_THRESHOLD, 10),
     dailyLimit: positiveInt(process.env.WORD_APPLY_DAILY_LIMIT, 5),

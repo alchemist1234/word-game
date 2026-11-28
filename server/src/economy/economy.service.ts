@@ -4,7 +4,7 @@ import { EntityManager, Repository } from 'typeorm'
 import { Interval } from '@nestjs/schedule'
 import { UserEntity } from '../user/user.entity'
 
-const MAX_STAMINA = 5
+export const MAX_STAMINA = 5
 const RECOVER_MS = 60 * 60 * 1000
 
 @Injectable()

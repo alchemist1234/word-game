@@ -32,6 +32,10 @@ import { SupportTicketEntity } from '../support/support-ticket.entity'
 import { TicketMessageEntity } from '../support/ticket-message.entity'
 import { UserRestrictionEntity } from '../user/user-restriction.entity'
 import { AdminUserNoteEntity } from '../admin/user/admin-user-note.entity'
+import { EconomyLedgerEntity } from '../economy/economy-ledger.entity'
+import { MailMessageEntity } from '../mail/mail-message.entity'
+import { MailDeliveryEntity } from '../mail/mail-delivery.entity'
+import { AnnouncementEntity } from '../announcement/announcement.entity'
 
 export const entities = [
   DictionaryEntity,
@@ -68,4 +72,8 @@ export const entities = [
   TicketMessageEntity,
   UserRestrictionEntity,
   AdminUserNoteEntity,
+  EconomyLedgerEntity,
+  MailMessageEntity,
+  MailDeliveryEntity,
+  AnnouncementEntity,
 ]
