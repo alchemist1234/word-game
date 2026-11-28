@@ -255,7 +255,8 @@ export class AdminConfigService {
       const beforeChecksum = row.checksum
       row.payload = payload
       row.checksum = configChecksum(payload)
-      if (dto.note !== undefined) row.note = dto.note.trim() || null
+      // DTO 的 @IsOptional 允许 null，这里用可选链避免 500
+      if (dto.note !== undefined) row.note = dto.note?.trim() || null
       await repo.save(row)
       await this.auditService.log(manager, {
         adminId: principal.id,
@@ -294,14 +295,16 @@ export class AdminConfigService {
       await this.lockNamespace(manager, ns)
       const target = await this.lockVersion(manager, ns, version)
       if (target.status === 'published') return target
-      if (target.status !== 'draft') throw adminErrors.configVersionNotEditable()
+      if (target.status !== 'draft') {
+        throw adminErrors.configVersionNotPublishable()
+      }
       this.assertValid(ns, target.payload)
       await this.archiveCurrentPublished(manager, ns, target.id)
       target.status = 'published'
       target.publishedAt = new Date()
       target.publishedBy = principal.id
       target.effectiveAt = new Date()
-      if (dto.note !== undefined) target.note = dto.note.trim() || null
+      if (dto.note !== undefined) target.note = dto.note?.trim() || null
       const saved = await manager.getRepository(ConfigVersionEntity).save(target)
       await this.auditService.log(manager, {
         adminId: principal.id,
@@ -332,7 +335,10 @@ export class AdminConfigService {
       await this.lockNamespace(manager, ns)
       const target = await this.lockVersion(manager, ns, version)
       if (target.status === 'published') return target
-      if (target.status !== 'archived') throw adminErrors.configVersionNotEditable()
+      // 只允许回滚到历史上真正发布过的版本；丢弃的草稿也处于 archived
+      if (target.status !== 'archived' || target.publishedAt === null) {
+        throw adminErrors.configVersionNotRollbackable()
+      }
       this.assertValid(ns, target.payload)
       const current = await manager.getRepository(ConfigVersionEntity).findOne({
         where: { namespace: ns, status: 'published' },
@@ -343,7 +349,7 @@ export class AdminConfigService {
       target.publishedBy = principal.id
       target.effectiveAt = new Date()
       target.rollbackFrom = current?.version ?? null
-      if (dto.note !== undefined) target.note = dto.note.trim() || null
+      if (dto.note !== undefined) target.note = dto.note?.trim() || null
       const saved = await manager.getRepository(ConfigVersionEntity).save(target)
       await this.auditService.log(manager, {
         adminId: principal.id,

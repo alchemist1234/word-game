@@ -1,6 +1,7 @@
 import type { Repository } from 'typeorm'
 import { ConfigRuntimeService } from './config-runtime.service'
 import type { ConfigVersionEntity } from './config-version.entity'
+import { configChecksum } from './config.namespaces'
 
 const VALID_LEVELS = [
   {
@@ -10,7 +11,7 @@ const VALID_LEVELS = [
     title: 't',
     size: 4,
     difficulty: 'easy',
-    objective: { type: 'score' },
+    objective: { type: 'score', target: 100 },
     stars: [1, 2, 3],
     duration: 60,
   },
@@ -19,16 +20,17 @@ const VALID_LEVELS = [
 function makeRow(
   overrides: Partial<ConfigVersionEntity> = {},
 ): ConfigVersionEntity {
-  return {
+  const row = {
     id: 1,
     namespace: 'levels',
     version: 2,
     status: 'published',
     payload: VALID_LEVELS,
-    checksum: 'x',
     publishedAt: new Date('2026-11-01T00:00:00Z'),
     ...overrides,
   } as ConfigVersionEntity
+  row.checksum = overrides.checksum ?? configChecksum(row.payload)
+  return row
 }
 
 function makeService(): {
@@ -69,6 +71,13 @@ describe('ConfigRuntimeService', () => {
     repo.findOne.mockResolvedValueOnce(valid)
     await service.refreshNamespace('levels')
     expect(service.currentVersion('levels')).toBe(3)
+  })
+
+  it('rejects a payload whose checksum does not match the stored one', async () => {
+    const { service, repo } = makeService()
+    repo.find.mockResolvedValueOnce([makeRow({ checksum: 'tampered' })])
+    await service.reload()
+    expect(service.currentVersion('levels')).toBeNull()
   })
 
   it('keeps the previous snapshot when the database query fails', async () => {

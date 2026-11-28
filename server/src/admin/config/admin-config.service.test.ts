@@ -24,7 +24,7 @@ const VALID_LEVELS = [
     title: 't',
     size: 4,
     difficulty: 'easy',
-    objective: { type: 'score' },
+    objective: { type: 'score', target: 100 },
     stars: [1, 2, 3],
     duration: 60,
   },
@@ -208,7 +208,12 @@ describe('AdminConfigService', () => {
   })
 
   it('rolls back to an archived version and records rollback_from', async () => {
-    const target = makeEntity({ id: 2, version: 2, status: 'archived' })
+    const target = makeEntity({
+      id: 2,
+      version: 2,
+      status: 'archived',
+      publishedAt: new Date('2026-11-01T00:00:00Z'),
+    })
     const { service, repo, runtime, audit } = makeService({
       target,
       published: makeEntity({ id: 3, version: 3, status: 'published' }),
@@ -222,6 +227,32 @@ describe('AdminConfigService', () => {
       expect.objectContaining({ action: 'config.rollback' }),
     )
     expect(runtime.refreshNamespace).toHaveBeenCalledWith('levels')
+  })
+
+  it('refuses to roll back a discarded draft that was never published', async () => {
+    const { service } = makeService({
+      target: makeEntity({ status: 'archived', publishedAt: null }),
+      published: null,
+    })
+    await expect(
+      service.rollback('levels', 2, {}, PRINCIPAL, META),
+    ).rejects.toMatchObject({ code: 'CONFIG_VERSION_NOT_ROLLBACKABLE' })
+  })
+
+  it('tolerates a null note instead of returning 500', async () => {
+    const { service } = makeService({
+      target: makeEntity({ status: 'draft' }),
+      published: null,
+    })
+    await expect(
+      service.publish(
+        'levels',
+        2,
+        { note: null as unknown as string },
+        PRINCIPAL,
+        META,
+      ),
+    ).resolves.toMatchObject({ status: 'published' })
   })
 
   it('rejects unknown namespaces', async () => {

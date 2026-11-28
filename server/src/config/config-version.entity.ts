@@ -11,6 +11,10 @@ import {
 @Entity('config_versions')
 @Index('uq_config_versions_ns_version', ['namespace', 'version'], { unique: true })
 @Index('idx_config_versions_status', ['namespace', 'status'])
+@Index('uq_config_versions_ns_published', ['namespace'], {
+  unique: true,
+  where: `"status" = 'published'`,
+})
 @Check('CHK_config_versions_status', `"status" IN ('draft', 'published', 'archived')`)
 export class ConfigVersionEntity {
   @PrimaryGeneratedColumn({ type: 'bigint' })

@@ -64,6 +64,54 @@ describe('config namespaces', () => {
     expect(validateConfigPayload('items', badCost)[0]).toContain('cost')
   })
 
+  it('requires objective subfields and id/chapter consistency', () => {
+    const base = CONFIG_NAMESPACE_META.levels.defaultPayload() as Array<
+      Record<string, unknown>
+    >
+    const missingTarget = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    missingTarget[0].objective = { type: 'score' }
+    expect(validateConfigPayload('levels', missingTarget)[0]).toContain('objective.target')
+
+    const missingChar = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    missingChar[0].objective = { type: 'specificWord', target: 1 }
+    expect(validateConfigPayload('levels', missingChar)[0]).toContain('objective.char')
+
+    const mismatchedId = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    mismatchedId[0].id = '9-9'
+    expect(validateConfigPayload('levels', mismatchedId)[0]).toContain(
+      'chapter-level',
+    )
+  })
+
+  it('validates item effects, modes and bossOnly', () => {
+    const base = CONFIG_NAMESPACE_META.items.defaultPayload() as Array<
+      Record<string, unknown>
+    >
+    const badEffect = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badEffect[0].effect = 'teleport'
+    expect(validateConfigPayload('items', badEffect)[0]).toContain('effect')
+
+    const badBossOnly = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badBossOnly[0].bossOnly = 'false'
+    expect(validateConfigPayload('items', badBossOnly)[0]).toContain('bossOnly')
+
+    const badSeconds = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badSeconds[0].params = { seconds: '10' }
+    expect(validateConfigPayload('items', badSeconds)[0]).toContain('params.seconds')
+  })
+
   it('rejects invalid achievement and AI payloads', () => {
     const achievements = CONFIG_NAMESPACE_META.achievements.defaultPayload() as Array<
       Record<string, unknown>
@@ -73,6 +121,22 @@ describe('config namespaces', () => {
     >
     badTrigger[0].trigger = 'unknown'
     expect(validateConfigPayload('achievements', badTrigger)[0]).toContain('trigger')
+
+    const missingCondition = JSON.parse(JSON.stringify(achievements)) as Array<
+      Record<string, unknown>
+    >
+    missingCondition[0].condition = {}
+    expect(validateConfigPayload('achievements', missingCondition)[0]).toContain(
+      'condition',
+    )
+
+    const badReward = JSON.parse(JSON.stringify(achievements)) as Array<
+      Record<string, unknown>
+    >
+    badReward[0].reward = { coin: 10 }
+    expect(validateConfigPayload('achievements', badReward)[0]).toContain(
+      'reward.coin',
+    )
 
     const ai = CONFIG_NAMESPACE_META.ai_levels.defaultPayload() as Array<
       Record<string, unknown>
@@ -89,6 +153,14 @@ describe('config namespaces', () => {
     >
     badRarity[0].rarities = ['legendary']
     expect(validateConfigPayload('ai_levels', badRarity)[0]).toContain('rarities')
+
+    const badMissRate = JSON.parse(JSON.stringify(ai)) as Array<
+      Record<string, unknown>
+    >
+    badMissRate[0].missRateByRarity = { legendary: 0.5 }
+    expect(validateConfigPayload('ai_levels', badMissRate)[0]).toContain(
+      'missRateByRarity',
+    )
   })
 })
 

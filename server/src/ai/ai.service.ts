@@ -40,7 +40,7 @@ export class AiService {
     return (
       list.find((item) => item.level === level) ??
       list.find((item) => item.level === 'L3') ??
-      DEFAULT_AI_LEVELS[DEFAULT_AI_LEVELS.length - 1]
+      list[list.length - 1]
     )
   }
 

@@ -77,10 +77,15 @@ export class AchievementService {
     event: string,
     payload: Record<string, unknown> = {},
   ): Promise<void> {
+    // 一次查出已解锁集合，避免高频事件下按成就条数做 N 次查询
+    const unlockedRows = await this.repo.find({
+      where: { userId },
+      select: { achievementId: true },
+    })
+    const unlocked = new Set(unlockedRows.map((row) => row.achievementId))
     for (const ach of this.achievements) {
       if (ach.trigger !== event) continue
-      const already = await this.repo.findOne({ where: { userId, achievementId: ach.id } })
-      if (already) continue
+      if (unlocked.has(ach.id)) continue
       let met = false
       const c = ach.condition
       switch (event) {

@@ -146,6 +146,18 @@ export const adminErrors = {
       'CONFIG_VERSION_NOT_EDITABLE',
       '只有草稿版本可以编辑或丢弃',
     ),
+  configVersionNotPublishable: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'CONFIG_VERSION_NOT_PUBLISHABLE',
+      '只有草稿版本可以发布',
+    ),
+  configVersionNotRollbackable: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'CONFIG_VERSION_NOT_ROLLBACKABLE',
+      '只能回滚到曾经发布过的历史版本',
+    ),
   configInvalid: (message: string) =>
     new AdminException(
       HttpStatus.BAD_REQUEST,

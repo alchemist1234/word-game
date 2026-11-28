@@ -37,7 +37,9 @@ const LEVEL_OBJECTIVE_TYPES = [
 ]
 const LEVEL_DIFFICULTIES = ['easy', 'standard', 'hard']
 const ITEM_COST_TYPES = ['coins', 'diamonds']
-const ITEM_MODES = ['level', 'daily', 'challenge', 'pvp_1v1', 'pvp_4p', 'friend']
+// 与 ItemService.getMode() 的返回值保持一致（无模式标记时为 free）
+const ITEM_MODES = ['level', 'daily', 'friend', 'free', 'pvp_1v1', 'pvp_4p']
+const ITEM_EFFECTS = ['hint', 'shuffle', 'freeze', 'double', 'peek']
 const ACHIEVEMENT_TRIGGERS = [
   'challenge',
   'daily',
@@ -51,6 +53,21 @@ const ACHIEVEMENT_TRIGGERS = [
 const AI_SORTS = ['random', 'idiomFirst', 'scoreDesc']
 const RARITIES = ['common', 'normal', 'rare', 'idiom']
 const MAX_ERRORS = 50
+
+/** 每种成就触发方式由 AchievementService 读取的必填条件字段 */
+const ACHIEVEMENT_CONDITION_FIELDS: Record<
+  string,
+  Array<[string, 'string' | 'number']>
+> = {
+  level_complete: [['level', 'string']],
+  word_found: [['rarity', 'string']],
+  maxCombo: [['minCombo', 'number']],
+  pokedex: [['collected', 'number']],
+  rank: [['tier', 'number']],
+  daily: [['count', 'number']],
+  match_4p: [['rank', 'number']],
+  challenge: [['count', 'number']],
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -89,6 +106,14 @@ function validateLevels(payload: unknown): string[] {
     }
     if (!isPositiveInt(raw.chapter)) pushError(errors, `${at}：chapter 必须是正整数`)
     if (!isPositiveInt(raw.level)) pushError(errors, `${at}：level 必须是正整数`)
+    if (
+      typeof raw.id === 'string' &&
+      isPositiveInt(raw.chapter) &&
+      isPositiveInt(raw.level) &&
+      raw.id !== `${raw.chapter}-${raw.level}`
+    ) {
+      pushError(errors, `${at}：id 必须与 chapter-level 一致（${raw.id}）`)
+    }
     if (!isNonEmptyString(raw.title)) pushError(errors, `${at}：title 不能为空`)
     if (!LEVEL_SIZES.includes(raw.size as number)) {
       pushError(errors, `${at}：size 只能是 ${LEVEL_SIZES.join('/')}`)
@@ -99,6 +124,21 @@ function validateLevels(payload: unknown): string[] {
     const objective = raw.objective
     if (!isRecord(objective) || !LEVEL_OBJECTIVE_TYPES.includes(objective.type as string)) {
       pushError(errors, `${at}：objective.type 不合法`)
+    } else if (
+      objective.type === 'timeLimit' &&
+      !isPositiveInt(objective.score)
+    ) {
+      pushError(errors, `${at}：timeLimit 目标需要正整数 objective.score`)
+    } else if (
+      objective.type !== 'timeLimit' &&
+      !isPositiveInt(objective.target)
+    ) {
+      pushError(errors, `${at}：目标需要正整数 objective.target`)
+    } else if (
+      objective.type === 'specificWord' &&
+      !isNonEmptyString(objective.char)
+    ) {
+      pushError(errors, `${at}：specificWord 目标需要 objective.char`)
     }
     const stars = raw.stars
     if (
@@ -154,7 +194,22 @@ function validateItems(payload: unknown): string[] {
     ) {
       pushError(errors, `${at}：allowedModes 必须是合法模式组成的非空数组`)
     }
-    if (!isNonEmptyString(raw.effect)) pushError(errors, `${at}：effect 不能为空`)
+    if (!ITEM_EFFECTS.includes(raw.effect as string)) {
+      pushError(errors, `${at}：effect 只能是 ${ITEM_EFFECTS.join('/')}`)
+    }
+    if (raw.params !== undefined) {
+      if (!isRecord(raw.params)) {
+        pushError(errors, `${at}：params 必须是对象`)
+      } else if (
+        raw.params.seconds !== undefined &&
+        !isPositiveInt(raw.params.seconds)
+      ) {
+        pushError(errors, `${at}：params.seconds 必须是正整数`)
+      }
+    }
+    if (raw.bossOnly !== undefined && typeof raw.bossOnly !== 'boolean') {
+      pushError(errors, `${at}：bossOnly 必须是布尔值`)
+    }
   })
   return errors
 }
@@ -179,10 +234,32 @@ function validateAchievements(payload: unknown): string[] {
     if (!ACHIEVEMENT_TRIGGERS.includes(raw.trigger as string)) {
       pushError(errors, `${at}：trigger 不合法`)
     }
-    if (!isRecord(raw.condition)) pushError(errors, `${at}：condition 必须是对象`)
+    if (!isRecord(raw.condition)) {
+      pushError(errors, `${at}：condition 必须是对象`)
+    } else {
+      const required = ACHIEVEMENT_CONDITION_FIELDS[raw.trigger as string] ?? []
+      for (const [key, kind] of required) {
+        const value = raw.condition[key]
+        const valid =
+          kind === 'string'
+            ? isNonEmptyString(value)
+            : typeof value === 'number' && Number.isFinite(value)
+        if (!valid) {
+          pushError(
+            errors,
+            `${at}：${String(raw.trigger)} 需要 condition.${key}（${kind}）`,
+          )
+        }
+      }
+    }
     if (!isRecord(raw.reward)) {
       pushError(errors, `${at}：reward 必须是对象`)
     } else {
+      for (const key of Object.keys(raw.reward)) {
+        if (key !== 'coins' && key !== 'diamonds') {
+          pushError(errors, `${at}：reward.${key} 不是受支持的奖励字段`)
+        }
+      }
       for (const key of ['coins', 'diamonds'] as const) {
         const value = raw.reward[key]
         if (
@@ -245,6 +322,24 @@ function validateAiLevels(payload: unknown): string[] {
         raw.missRate > 1
       ) {
         pushError(errors, `${at}：missRate 需在 0-1 之间`)
+      }
+    }
+    if (raw.missRateByRarity !== undefined) {
+      if (!isRecord(raw.missRateByRarity)) {
+        pushError(errors, `${at}：missRateByRarity 必须是对象`)
+      } else {
+        for (const [rarity, value] of Object.entries(raw.missRateByRarity)) {
+          if (!RARITIES.includes(rarity)) {
+            pushError(errors, `${at}：missRateByRarity.${rarity} 不是合法稀有度`)
+          } else if (
+            typeof value !== 'number' ||
+            !Number.isFinite(value) ||
+            value < 0 ||
+            value > 1
+          ) {
+            pushError(errors, `${at}：missRateByRarity.${rarity} 需在 0-1 之间`)
+          }
+        }
       }
     }
   })

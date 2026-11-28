@@ -79,9 +79,11 @@ export class LevelService {
   }> {
     const progress = await this.progressRepo.find({ where: { userId } })
     const progressMap = new Map(progress.map((p) => [p.levelId, p]))
+    // 一次请求内复用同一份配置快照，避免运行中热更新造成新旧混算
+    const levels = this.levels
 
     const chaptersMap = new Map<number, LevelConfig[]>()
-    for (const l of this.levels) {
+    for (const l of levels) {
       if (!chaptersMap.has(l.chapter)) chaptersMap.set(l.chapter, [])
       chaptersMap.get(l.chapter)!.push(l)
     }
@@ -144,14 +146,15 @@ export class LevelService {
     title: string
     boss: boolean
   }> {
-    const cfg = this.levels.find((l) => l.id === levelId)
+    const levels = this.levels
+    const cfg = levels.find((l) => l.id === levelId)
     if (!cfg) throw new NotFoundException('关卡不存在')
     const progress = await this.progressRepo.find({ where: { userId } })
     const progressMap = new Map(progress.map((p) => [p.levelId, p]))
-    const chapterLevels = this.levels.filter((l) => l.chapter === cfg.chapter)
+    const chapterLevels = levels.filter((l) => l.chapter === cfg.chapter)
     const chapterUnlocked =
       cfg.chapter === 1 ||
-      this.levels.filter((l) => l.chapter === cfg.chapter - 1).every(
+      levels.filter((l) => l.chapter === cfg.chapter - 1).every(
         (l) => (progressMap.get(l.id)?.stars ?? 0) >= 1,
       )
     if (
@@ -266,7 +269,8 @@ export class LevelService {
     if (session.userId !== userId.toString()) {
       throw new ForbiddenException('会话不属于当前用户')
     }
-    const cfg = this.levels.find((l) => l.id === session.levelId)
+    const levels = this.levels
+    const cfg = levels.find((l) => l.id === session.levelId)
     if (!cfg) throw new NotFoundException('关卡配置不存在')
 
     const result = await this.gameService.endGame(userId, matchSessionId)
@@ -319,7 +323,7 @@ export class LevelService {
     }
     const canNext = maxStars >= 1
 
-    const nextLevel = this.levels.find(
+    const nextLevel = levels.find(
       (l) => l.chapter === cfg.chapter && l.level === cfg.level + 1,
     )
     const nextLevelId = nextLevel ? nextLevel.id : null
