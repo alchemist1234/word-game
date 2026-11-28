@@ -235,7 +235,7 @@ export function generateGrid(
 
   if (best) return best
 
-  // 兜底：放宽 minTarget 再来一轮
+  // 兜底 1：放宽 minTarget 再来一轮
   const relaxed = tryGenerateOnce(
     size,
     Math.max(1, minTarget - 1),
@@ -246,6 +246,35 @@ export function generateGrid(
     trie,
   )
   if (relaxed) return relaxed
+
+  // 兜底 2：词库扩充后 4 字词/生僻字大增，硬难度放置失败率上升；
+  // 逐级降低候选数量与目标数，确保仍能产出可玩网格（总比 404 好）。
+  const fallbackPlans = [
+    {
+      minTarget: Math.max(4, minTarget - 6),
+      candidateCount: Math.max(6, candidateCount - 8),
+      idiomRatio: Math.min(idiomRatio, 0.25),
+    },
+    {
+      minTarget: Math.max(2, Math.floor(minTarget / 3)),
+      candidateCount: Math.max(4, Math.floor(candidateCount / 3)),
+      idiomRatio: 0,
+    },
+  ]
+  for (const plan of fallbackPlans) {
+    for (let round = 0; round < 20; round++) {
+      const g = tryGenerateOnce(
+        size,
+        plan.minTarget,
+        plan.candidateCount,
+        plan.idiomRatio,
+        short,
+        idioms,
+        trie,
+      )
+      if (g) return g
+    }
+  }
 
   throw new Error('无法生成包含目标词的可玩网格，请检查词库数据')
 }

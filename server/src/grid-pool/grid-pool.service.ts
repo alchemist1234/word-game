@@ -7,8 +7,6 @@ import { v4 as uuidv4 } from 'uuid'
 import { GridPoolEntity } from './grid-pool.entity'
 import { DictionaryService } from '../dictionary/dictionary.service'
 import { generateGrid } from '../grid-gen/grid-gen'
-import { Trie } from '../grid-gen/trie'
-import type { DictWord } from '../grid-gen/types'
 import { REDIS_TOKEN } from '../common/redis.module'
 
 const POOL_THRESHOLD = 20
@@ -37,8 +35,6 @@ const DIFFICULTIES = ['easy', 'standard', 'hard'] as const
 @Injectable()
 export class GridPoolService implements OnModuleInit {
   private readonly logger = new Logger(GridPoolService.name)
-  private dictWords: DictWord[] = []
-  private trie: Trie | null = null
   private replenishing: Promise<void> | null = null
   private lastTriggerAt = 0
 
@@ -50,9 +46,8 @@ export class GridPoolService implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    const { words, trie } = await this.dictionaryService.loadAll()
-    this.dictWords = words
-    this.trie = trie
+    // 预热词库（失败由 DictionaryService 兜底），随后后台生成网格
+    await this.dictionaryService.loadAll()
     // 启动时后台预热，避免 60 张网格生成阻塞 Nest 启动。
     this.triggerReplenish('startup', true)
   }
@@ -94,7 +89,6 @@ export class GridPoolService implements OnModuleInit {
   }
 
   async replenishIfNeeded(): Promise<void> {
-    if (!this.trie) return
     if (this.replenishing) return this.replenishing
     this.replenishing = this.doReplenish().finally(() => {
       this.replenishing = null
@@ -168,8 +162,9 @@ export class GridPoolService implements OnModuleInit {
   }
 
   private async generateAndStore(difficulty: string): Promise<void> {
-    if (!this.trie) return
-    const generated = generateGrid(difficulty, this.dictWords, this.trie)
+    // 每次生成都取当前词库快照，确保管理端重建词库后新网格使用最新词条
+    const { words, trie } = await this.dictionaryService.loadAll()
+    const generated = generateGrid(difficulty, words, trie)
     const entity = this.repo.create({
       id: uuidv4(),
       size: generated.size,
@@ -184,3 +179,5 @@ export class GridPoolService implements OnModuleInit {
     await this.redis.rpush(`grid_pool:${difficulty}`, entity.id)
   }
 }
+
+// 注：网格生成每次读取 DictionaryService 当前快照，管理端重建词库后新网格即时生效。
