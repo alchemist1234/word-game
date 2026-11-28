@@ -128,6 +128,40 @@ export const adminErrors = {
       'MFA_CONFIG_INVALID',
       '二次验证配置异常，请联系超级管理员重置',
     ),
+  reportNotFound: () =>
+    new AdminException(HttpStatus.NOT_FOUND, 'REPORT_NOT_FOUND', '举报不存在'),
+  reportStateConflict: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'REPORT_STATE_CONFLICT',
+      '当前举报状态不允许此操作',
+    ),
+  reportAlreadyAssigned: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'REPORT_ALREADY_ASSIGNED',
+      '该举报已被其他管理员接手',
+    ),
+  ticketNotFound: () =>
+    new AdminException(HttpStatus.NOT_FOUND, 'TICKET_NOT_FOUND', '工单不存在'),
+  ticketClosed: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'TICKET_CLOSED',
+      '工单已关闭，无法继续操作',
+    ),
+  ticketStateConflict: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'TICKET_STATE_CONFLICT',
+      '工单状态不允许此变更（关闭后只能重新打开）',
+    ),
+  ticketAlreadyAssigned: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'TICKET_ALREADY_ASSIGNED',
+      '该工单已被其他管理员接手',
+    ),
   configNamespaceNotFound: (namespace: string) =>
     new AdminException(
       HttpStatus.NOT_FOUND,

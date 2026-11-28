@@ -22,6 +22,7 @@ import { ItemModule } from './item/item.module'
 import { AchievementModule } from './achievement/achievement.module'
 import { WordApplyModule } from './word-apply/word-apply.module'
 import { AdminModule } from './admin/admin.module'
+import { SupportModule } from './support/support.module'
 import { OutboxModule } from './outbox/outbox.module'
 import { HealthModule } from './health/health.module'
 import { RateLimitGuard } from './common/rate-limit.guard'
@@ -62,6 +63,7 @@ import { entities as entityList } from './database/entities'
     OutboxModule,
     HealthModule,
     AdminModule,
+    SupportModule,
   ],
   providers: [
     {
