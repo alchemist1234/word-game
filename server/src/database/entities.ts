@@ -26,6 +26,7 @@ import { AdminPermissionEntity } from '../admin/role/admin-permission.entity'
 import { AdminRolePermissionEntity } from '../admin/role/admin-role-permission.entity'
 import { AdminUserRoleEntity } from '../admin/role/admin-user-role.entity'
 import { AdminMfaEntity } from '../admin/mfa/admin-mfa.entity'
+import { ConfigVersionEntity } from '../config/config-version.entity'
 
 export const entities = [
   DictionaryEntity,
@@ -56,4 +57,5 @@ export const entities = [
   AdminRolePermissionEntity,
   AdminUserRoleEntity,
   AdminMfaEntity,
+  ConfigVersionEntity,
 ]

@@ -5,6 +5,7 @@ import { UserAchievementEntity } from './user-achievement.entity'
 import { UserFoundWordEntity } from '../user/user-found-word.entity'
 import { UserEntity } from '../user/user.entity'
 import achievementsJson from '../../data/achievements.json'
+import { ConfigRuntimeService } from '../config/config-runtime.service'
 
 interface AchievementConfig {
   id: string
@@ -15,7 +16,7 @@ interface AchievementConfig {
   reward: { coins?: number; diamonds?: number }
 }
 
-const ACHIEVEMENTS = achievementsJson as AchievementConfig[]
+const DEFAULT_ACHIEVEMENTS = achievementsJson as AchievementConfig[]
 
 @Injectable()
 export class AchievementService {
@@ -26,10 +27,16 @@ export class AchievementService {
     @InjectRepository(UserFoundWordEntity) private readonly foundRepo: Repository<UserFoundWordEntity>,
     @InjectRepository(UserEntity) private readonly userRepo: Repository<UserEntity>,
     @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly configRuntime: ConfigRuntimeService,
   ) {}
 
+  /** 已发布配置优先，未发布时使用文件默认值 */
+  private get achievements(): AchievementConfig[] {
+    return this.configRuntime.get('achievements', DEFAULT_ACHIEVEMENTS)
+  }
+
   getConfig(): AchievementConfig[] {
-    return ACHIEVEMENTS
+    return this.achievements
   }
 
   async list(userId: number): Promise<Array<{
@@ -45,7 +52,7 @@ export class AchievementService {
     const map = new Map(rows.map((r) => [r.achievementId, r]))
     const user = await this.userRepo.findOne({ where: { id: userId } })
     const collected = await this.foundRepo.count({ where: { userId } })
-    return ACHIEVEMENTS.map((a) => {
+    return this.achievements.map((a) => {
       const r = map.get(a.id)
       let progress = r ? 1 : 0
       if (!r && a.trigger === 'pokedex') {
@@ -70,7 +77,7 @@ export class AchievementService {
     event: string,
     payload: Record<string, unknown> = {},
   ): Promise<void> {
-    for (const ach of ACHIEVEMENTS) {
+    for (const ach of this.achievements) {
       if (ach.trigger !== event) continue
       const already = await this.repo.findOne({ where: { userId, achievementId: ach.id } })
       if (already) continue

@@ -20,6 +20,7 @@ import { v4 as uuidv4 } from 'uuid'
 import { calcScore } from '../game/check'
 import type { Rarity } from '../grid-gen/types'
 import levelsConfig from './levels.json'
+import { ConfigRuntimeService } from '../config/config-runtime.service'
 
 interface LevelConfig {
   id: string
@@ -34,7 +35,7 @@ interface LevelConfig {
   boss?: boolean
 }
 
-const LEVELS = levelsConfig as LevelConfig[]
+const DEFAULT_LEVELS = levelsConfig as LevelConfig[]
 const FIRST_CLEAR_COINS_PER_STAR = 20
 const CHAPTER_TITLES: Record<number, string> = {
   1: '初识字海',
@@ -59,7 +60,13 @@ export class LevelService {
     private readonly economyService: EconomyService,
     private readonly achievementService: AchievementService,
     private readonly dictionaryService: DictionaryService,
+    private readonly configRuntime: ConfigRuntimeService,
   ) {}
+
+  /** 已发布关卡配置优先，未发布时使用文件默认值 */
+  private get levels(): LevelConfig[] {
+    return this.configRuntime.get('levels', DEFAULT_LEVELS)
+  }
 
   /** 获取章节地图 + 进度 */
   async getChapters(userId: number): Promise<{
@@ -74,7 +81,7 @@ export class LevelService {
     const progressMap = new Map(progress.map((p) => [p.levelId, p]))
 
     const chaptersMap = new Map<number, LevelConfig[]>()
-    for (const l of LEVELS) {
+    for (const l of this.levels) {
       if (!chaptersMap.has(l.chapter)) chaptersMap.set(l.chapter, [])
       chaptersMap.get(l.chapter)!.push(l)
     }
@@ -137,14 +144,14 @@ export class LevelService {
     title: string
     boss: boolean
   }> {
-    const cfg = LEVELS.find((l) => l.id === levelId)
+    const cfg = this.levels.find((l) => l.id === levelId)
     if (!cfg) throw new NotFoundException('关卡不存在')
     const progress = await this.progressRepo.find({ where: { userId } })
     const progressMap = new Map(progress.map((p) => [p.levelId, p]))
-    const chapterLevels = LEVELS.filter((l) => l.chapter === cfg.chapter)
+    const chapterLevels = this.levels.filter((l) => l.chapter === cfg.chapter)
     const chapterUnlocked =
       cfg.chapter === 1 ||
-      LEVELS.filter((l) => l.chapter === cfg.chapter - 1).every(
+      this.levels.filter((l) => l.chapter === cfg.chapter - 1).every(
         (l) => (progressMap.get(l.id)?.stars ?? 0) >= 1,
       )
     if (
@@ -259,7 +266,7 @@ export class LevelService {
     if (session.userId !== userId.toString()) {
       throw new ForbiddenException('会话不属于当前用户')
     }
-    const cfg = LEVELS.find((l) => l.id === session.levelId)
+    const cfg = this.levels.find((l) => l.id === session.levelId)
     if (!cfg) throw new NotFoundException('关卡配置不存在')
 
     const result = await this.gameService.endGame(userId, matchSessionId)
@@ -312,7 +319,7 @@ export class LevelService {
     }
     const canNext = maxStars >= 1
 
-    const nextLevel = LEVELS.find(
+    const nextLevel = this.levels.find(
       (l) => l.chapter === cfg.chapter && l.level === cfg.level + 1,
     )
     const nextLevelId = nextLevel ? nextLevel.id : null

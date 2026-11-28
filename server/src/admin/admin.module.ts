@@ -6,6 +6,7 @@ import { AdminDictionaryModule } from './dictionary/admin-dictionary.module'
 import { AdminSensitiveWordModule } from './sensitive-word/admin-sensitive-word.module'
 import { AdminDashboardModule } from './dashboard/admin-dashboard.module'
 import { AdminAuditModule } from './audit/admin-audit.module'
+import { AdminConfigModule } from './config/admin-config.module'
 
 /** 运营管理端 P0 总模块（前缀 /api/admin） */
 @Module({
@@ -17,6 +18,7 @@ import { AdminAuditModule } from './audit/admin-audit.module'
     AdminSensitiveWordModule,
     AdminDashboardModule,
     AdminAuditModule,
+    AdminConfigModule,
   ],
 })
 export class AdminModule {}

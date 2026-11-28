@@ -128,6 +128,30 @@ export const adminErrors = {
       'MFA_CONFIG_INVALID',
       '二次验证配置异常，请联系超级管理员重置',
     ),
+  configNamespaceNotFound: (namespace: string) =>
+    new AdminException(
+      HttpStatus.NOT_FOUND,
+      'CONFIG_NAMESPACE_NOT_FOUND',
+      `未知配置命名空间：${namespace}`,
+    ),
+  configVersionNotFound: (namespace: string, version: number) =>
+    new AdminException(
+      HttpStatus.NOT_FOUND,
+      'CONFIG_VERSION_NOT_FOUND',
+      `配置 ${namespace}@${version} 不存在`,
+    ),
+  configVersionNotEditable: () =>
+    new AdminException(
+      HttpStatus.CONFLICT,
+      'CONFIG_VERSION_NOT_EDITABLE',
+      '只有草稿版本可以编辑或丢弃',
+    ),
+  configInvalid: (message: string) =>
+    new AdminException(
+      HttpStatus.BAD_REQUEST,
+      'CONFIG_INVALID',
+      `配置校验未通过：${message}`,
+    ),
   invalidPassword: () =>
     new AdminException(
       HttpStatus.BAD_REQUEST,

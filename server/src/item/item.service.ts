@@ -11,6 +11,7 @@ import { DictionaryService } from '../dictionary/dictionary.service'
 import { computePotential } from '../grid-gen/potential'
 import levelsConfig from '../level/levels.json'
 import itemsJson from '../../data/items.json'
+import { ConfigRuntimeService } from '../config/config-runtime.service'
 
 export interface ItemConfig {
   id: string
@@ -38,7 +39,8 @@ const GRID_DIRECTIONS: ReadonlyArray<readonly [number, number]> = [
 
 interface LevelCfg { id: string; boss?: boolean }
 
-const LEVELS = levelsConfig as LevelCfg[]
+const DEFAULT_LEVELS = levelsConfig as LevelCfg[]
+const DEFAULT_ITEMS = itemsJson as ItemConfig[]
 
 export interface GridPos {
   row: number
@@ -96,7 +98,6 @@ export function findWordPath(grid: string[][], word: string): GridPos[] | null {
 @Injectable()
 export class ItemService {
   private readonly logger = new Logger(ItemService.name)
-  private readonly items: ItemConfig[] = itemsJson as ItemConfig[]
 
   constructor(
     @InjectRepository(UserItemEntity) private readonly itemRepo: Repository<UserItemEntity>,
@@ -105,7 +106,17 @@ export class ItemService {
     @Inject(REDIS_TOKEN) private readonly redis: Redis,
     private readonly gridPoolService: GridPoolService,
     private readonly dictionaryService: DictionaryService,
+    private readonly configRuntime: ConfigRuntimeService,
   ) {}
+
+  /** 已发布配置优先，未发布时使用文件默认值 */
+  private get items(): ItemConfig[] {
+    return this.configRuntime.get('items', DEFAULT_ITEMS)
+  }
+
+  private get levelConfigs(): LevelCfg[] {
+    return this.configRuntime.get('levels', DEFAULT_LEVELS)
+  }
 
   getItems(): ItemConfig[] {
     return this.items
@@ -162,7 +173,7 @@ export class ItemService {
   }
 
   private findLevelBoss(levelId: string): boolean {
-    const cfg = LEVELS.find((l) => l.id === levelId)
+    const cfg = this.levelConfigs.find((l) => l.id === levelId)
     return !!cfg?.boss
   }
 

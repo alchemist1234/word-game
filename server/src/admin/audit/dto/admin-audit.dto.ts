@@ -16,6 +16,7 @@ export const AUDIT_TARGET_TYPES = [
   'word_apply',
   'sensitive_word',
   'dictionary',
+  'config',
 ] as const
 
 export class AdminAuditQueryDto extends AdminPageQueryDto {

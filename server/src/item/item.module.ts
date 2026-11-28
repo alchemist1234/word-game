@@ -7,9 +7,16 @@ import { ItemController } from './item.controller'
 import { AuthModule } from '../auth/auth.module'
 import { GridPoolModule } from '../grid-pool/grid-pool.module'
 import { DictionaryModule } from '../dictionary/dictionary.module'
+import { ConfigRuntimeModule } from '../config/config-runtime.module'
 
 @Module({
-  imports: [TypeOrmModule.forFeature([UserItemEntity, UserEntity]), AuthModule, GridPoolModule, DictionaryModule],
+  imports: [
+    ConfigRuntimeModule,
+    TypeOrmModule.forFeature([UserItemEntity, UserEntity]),
+    AuthModule,
+    GridPoolModule,
+    DictionaryModule,
+  ],
   controllers: [ItemController],
   providers: [ItemService],
   exports: [ItemService],

@@ -7,6 +7,7 @@ import type { UserItemEntity } from './user-item.entity'
 import type { UserEntity } from '../user/user.entity'
 import type { GridPoolService } from '../grid-pool/grid-pool.service'
 import type { DictionaryService } from '../dictionary/dictionary.service'
+import type { ConfigRuntimeService } from '../config/config-runtime.service'
 
 function createService(session: Record<string, string> = {}): ItemService {
   const itemRepo = {
@@ -37,6 +38,9 @@ function createService(session: Record<string, string> = {}): ItemService {
     redis,
     {} as GridPoolService,
     {} as DictionaryService,
+    {
+      get: <T>(_namespace: string, fallback: T): T => fallback,
+    } as unknown as ConfigRuntimeService,
   )
 }
 

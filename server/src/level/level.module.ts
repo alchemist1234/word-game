@@ -8,9 +8,11 @@ import { UserProgressEntity } from '../user/user-progress.entity'
 import { EconomyModule } from '../economy/economy.module'
 import { AchievementModule } from '../achievement/achievement.module'
 import { DictionaryModule } from '../dictionary/dictionary.module'
+import { ConfigRuntimeModule } from '../config/config-runtime.module'
 
 @Module({
   imports: [
+    ConfigRuntimeModule,
     GameModule,
     AuthModule,
     EconomyModule,

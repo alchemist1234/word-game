@@ -7,9 +7,11 @@ import { AchievementService } from './achievement.service'
 import { AchievementController } from './achievement.controller'
 import { AuthModule } from '../auth/auth.module'
 import { EconomyModule } from '../economy/economy.module'
+import { ConfigRuntimeModule } from '../config/config-runtime.module'
 
 @Module({
   imports: [
+    ConfigRuntimeModule,
     TypeOrmModule.forFeature([UserAchievementEntity, UserFoundWordEntity, UserEntity]),
     AuthModule,
     EconomyModule,

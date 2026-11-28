@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common'
 import levels from '../../data/ai-levels.json'
+import { ConfigRuntimeService } from '../config/config-runtime.service'
 
 export interface AiLevelConfig {
   level: string
@@ -21,17 +22,26 @@ function calcScoreForAi(length: number, rarity: string): number {
   return Math.round(base * (RARITY_MULT[rarity] ?? 1))
 }
 
+const DEFAULT_AI_LEVELS = levels as AiLevelConfig[]
+
 @Injectable()
 export class AiService {
   private readonly logger = new Logger(AiService.name)
-  private readonly map = new Map<string, AiLevelConfig>()
 
-  constructor() {
-    for (const l of levels as AiLevelConfig[]) this.map.set(l.level, l)
+  constructor(private readonly configRuntime: ConfigRuntimeService) {}
+
+  /** 已发布配置优先，未发布时使用文件默认值 */
+  private get levels(): AiLevelConfig[] {
+    return this.configRuntime.get('ai_levels', DEFAULT_AI_LEVELS)
   }
 
   getConfig(level: string): AiLevelConfig {
-    return this.map.get(level) ?? this.map.get('L3')!
+    const list = this.levels
+    return (
+      list.find((item) => item.level === level) ??
+      list.find((item) => item.level === 'L3') ??
+      DEFAULT_AI_LEVELS[DEFAULT_AI_LEVELS.length - 1]
+    )
   }
 
   levelForAvgTier(avgTier: number): string {
