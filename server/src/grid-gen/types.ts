@@ -38,7 +38,7 @@ export interface DifficultyConfig {
 }
 
 export const DIFFICULTIES: Record<string, DifficultyConfig> = {
-  easy: { size: 4, minTarget: 5, candidateCount: 7, idiomRatio: 0.1, potentialMin: 15, potentialMax: 25 },
-  standard: { size: 5, minTarget: 8, candidateCount: 12, idiomRatio: 0.25, potentialMin: 30, potentialMax: 50 },
-  hard: { size: 6, minTarget: 14, candidateCount: 24, idiomRatio: 0.4, potentialMin: 60, potentialMax: 100 },
+  easy: { size: 4, minTarget: 5, candidateCount: 7, idiomRatio: 0.1, potentialMin: 9, potentialMax: 18 },
+  standard: { size: 5, minTarget: 8, candidateCount: 12, idiomRatio: 0.25, potentialMin: 16, potentialMax: 28 },
+  hard: { size: 6, minTarget: 14, candidateCount: 24, idiomRatio: 0.4, potentialMin: 20, potentialMax: 35 },
 }

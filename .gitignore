@@ -3,3 +3,6 @@
 node_modules/
 .idea/
 .trae/
+server/.dict-cache/
+server/data/dict-v2.json
+server/data/dict-v2.report.json

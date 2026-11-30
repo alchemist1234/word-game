@@ -13,7 +13,10 @@
     "schema:log": "typeorm-ts-node-commonjs schema:log -d src/database/data-source.ts",
     "test": "jest",
     "test:watch": "jest --watch",
-    "admin:create": "ts-node src/scripts/create-admin.ts"
+    "admin:create": "ts-node src/scripts/create-admin.ts",
+    "dict:build": "node scripts/dict-v2/build.js",
+    "dict:import": "node scripts/dict-v2/import.js",
+    "dict:import:dry": "node scripts/dict-v2/import.js --dry-run"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.28",
