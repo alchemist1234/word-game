@@ -25,7 +25,13 @@ const inventoryMap = ref<Map<string, number>>(new Map())
 const economyInfo = ref<{ coins: number; diamonds: number } | null>(null)
 const usageMap = ref<Map<string, number>>(new Map())
 
-const levelItems = computed(() => itemConfigs.value.filter((it) => it.allowedModes.includes('level')))
+const levelItems = computed(() =>
+  itemConfigs.value.filter(
+    (it) =>
+      it.allowedModes.includes('level') &&
+      (!it.bossOnly || store.isBossLevel),
+  ),
+)
 
 // 迭代9-1：未收录词一键申请（仅 not_in_dict，对战中不打扰）
 const applying = ref(false)
@@ -106,6 +112,52 @@ function itemQty(it: ItemConfig): number {
   return inventoryMap.value.get(it.id) ?? 0
 }
 
+function itemRemaining(it: ItemConfig): number {
+  return Math.max(0, it.maxPerLevel - (usageMap.value.get(it.id) ?? 0))
+}
+
+/** 按钮第二行：库存优先展示，其次价格；末尾是本关剩余次数。 */
+function itemMeta(it: ItemConfig): string {
+  const left = itemRemaining(it)
+  if (left <= 0) return '本关已用完'
+  const qty = itemQty(it)
+  const cost = qty > 0
+    ? `库存${qty}`
+    : it.costType === 'coins'
+      ? `🪙${it.cost}`
+      : `💎${it.cost}`
+  return `${cost} · 剩${left}`
+}
+
+function itemDisabledReason(it: ItemConfig): string {
+  if (itemRemaining(it) <= 0) return '本关已用完'
+  if (it.bossOnly && !store.isBossLevel) return 'Boss 关可用'
+  const qty = itemQty(it)
+  if (qty > 0 || !economyInfo.value) return ''
+  if (it.costType === 'coins') {
+    return economyInfo.value.coins < it.cost ? '金币不足' : ''
+  }
+  return economyInfo.value.diamonds < it.cost ? '钻石不足' : ''
+}
+
+function itemSpendText(it: ItemConfig): string {
+  if (itemQty(it) > 0) return '库存-1'
+  return it.costType === 'coins' ? `金币-${it.cost}` : `钻石-${it.cost}`
+}
+
+function isStringGrid(value: unknown): value is string[][] {
+  return (
+    Array.isArray(value) &&
+    value.length > 0 &&
+    value.every(
+      (row) =>
+        Array.isArray(row) &&
+        row.length === value.length &&
+        row.every((ch) => typeof ch === 'string'),
+    )
+  )
+}
+
 async function loadItems() {
   const [items, inv, eco] = await Promise.allSettled([
     fetchItems(),
@@ -127,18 +179,23 @@ async function loadItems() {
 }
 
 onShow(() => {
+  // 同一局的生命周期内保留使用次数；页面重建时会重新初始化。
   loadItems()
-  usageMap.value = new Map()
 })
 
 async function onUseItem(itemId: string) {
   if (store.settling) return
   const cfg = itemConfigs.value.find((i) => i.id === itemId)
-  if (cfg && isItemDisabled(cfg)) {
-    uni.showToast({ title: '道具不可用', icon: 'none' })
+  if (!cfg) return
+  if (isItemDisabled(cfg)) {
+    uni.showToast({
+      title: itemDisabledReason(cfg) || '道具不可用',
+      icon: 'none',
+    })
     return
   }
   if (!store.matchSessionId) return
+  const spend = itemSpendText(cfg)
   try {
     const result = await useItem(store.matchSessionId, itemId)
     // 更新本地使用计数与经济/库存（用于置灰与角标）
@@ -158,6 +215,14 @@ async function onUseItem(itemId: string) {
       if (hw) hintChar.value = hw[0]
       else if (store.grid[c.row]?.[c.col]) hintChar.value = store.grid[c.row][c.col]
       else hintChar.value = null
+      uni.showToast({ title: `提示 · ${spend}`, icon: 'none' })
+    }
+    if (itemId === 'shuffle') {
+      if (isStringGrid(result.grid) && store.applyShuffleGrid(result.grid)) {
+        hintCell.value = null
+        hintChar.value = null
+        uni.showToast({ title: `已重排 · ${spend}`, icon: 'none' })
+      }
     }
     if (itemId === 'freeze' && result.freezeUntil) {
       const until = Number(result.freezeUntil)
@@ -171,9 +236,10 @@ async function onUseItem(itemId: string) {
         freezeLeft.value = l
         if (l <= 0 && freezeTimer) { clearInterval(freezeTimer); freezeTimer = null }
       }, 1000)
+      uni.showToast({ title: `冻结 ${seconds}s · ${spend}`, icon: 'none' })
     }
     if (itemId === 'double') {
-      uni.showToast({ title: '下一词双倍', icon: 'none' })
+      uni.showToast({ title: `下一词双倍 · ${spend}`, icon: 'none' })
     }
     if (itemId === 'peek' && Array.isArray(result.targets) && result.targets.length > 0) {
       const first = result.targets[0] as { word: string; cells: Array<{ row: number; col: number }> }
@@ -182,7 +248,10 @@ async function onUseItem(itemId: string) {
         hintCell.value = firstCell
         hintChar.value = first.word[0]
       }
-      uni.showToast({ title: `透视显示 ${result.targets.length} 个目标词`, icon: 'none' })
+      uni.showToast({
+        title: `透视 ${result.targets.length} 词 · ${spend}`,
+        icon: 'none',
+      })
     }
   } catch (e: unknown) {
     const message = e instanceof Error ? e.message : '使用失败'
@@ -326,6 +395,18 @@ onUnload(() => {
   store.clearStartError()
 })
 
+// 关卡名显示在页面标题（原生导航栏），不额外占用局内高度
+watch(
+  [() => store.levelMode, () => store.levelId, () => store.levelTitle],
+  ([levelMode, levelId, levelTitle]) => {
+    if (!levelMode || !levelTitle) return
+    uni.setNavigationBarTitle({
+      title: levelId ? `${levelId} ${levelTitle}` : levelTitle,
+    })
+  },
+  { immediate: true },
+)
+
 // 结束 -> 跳结算页
 watch(
   () => store.phase,
@@ -370,29 +451,38 @@ const timeText = computed(() => {
 
 const isLowTime = computed(() => store.timeLeft <= 30)
 
-// 关卡目标文案（含specificWord中文要求+实时进度+3星线，与后端calcThresholds同口径）
-function star3(goal: number): number {
-  return Math.max(goal + 1, Math.round(goal * 1.5))
+// 关卡目标文案（与后端 calcThresholds 同口径：1星=目标×0.5，2星=目标，3星=目标×1.5）
+const star1 = (goal: number): number => Math.max(1, Math.round(goal * 0.5))
+const star2 = (goal: number): number => Math.max(1, goal)
+const star3 = (goal: number): number =>
+  Math.max(star2(goal) + 1, Math.round(goal * 1.5))
+function starLine(goal: number, unit = ''): string {
+  return `1★${star1(goal)} · 2★${star2(goal)} · 3★${star3(goal)}${unit ? ` ${unit}` : ''}`
 }
 const objectiveText = computed(() => {
   if (!store.levelMode || !store.objective) return ''
   const o = store.objective
   if (o.type === 'specificWord') {
+    const goal = o.target ?? 0
     const n = store.foundWords.filter((w) => w.word.includes(o.char ?? '')).length
-    return `找到${o.target ?? 0}个包含“${o.char ?? ''}”字的词语（${n}/${o.target ?? 0}，3星需${star3(o.target ?? 0)}个）`
+    return `找到${goal}个含“${o.char ?? ''}”的词（当前${n}）· ${starLine(goal, '个')}`
   }
   if (o.type === 'score') {
-    return `目标 ${o.target ?? 0} 分（当前 ${store.score} 分，3星需 ${star3(o.target ?? 0)} 分）`
+    const goal = o.target ?? 0
+    return `目标 ${goal} 分（当前 ${store.score}）· ${starLine(goal, '分')}`
   }
   if (o.type === 'wordCount') {
-    return `找到 ${o.target ?? 0} 个词（${store.foundWords.length}/${o.target ?? 0}，3星需${star3(o.target ?? 0)}个）`
+    const goal = o.target ?? 0
+    return `找到 ${goal} 个词（当前 ${store.foundWords.length}）· ${starLine(goal, '个')}`
   }
   if (o.type === 'idiom') {
+    const goal = o.target ?? 0
     const n = store.foundWords.filter((w) => w.rarity === 'idiom').length
-    return `找到 ${o.target ?? 0} 个成语（${n}/${o.target ?? 0}，3星需${star3(o.target ?? 0)}个）`
+    return `找到 ${goal} 个成语（当前 ${n}）· ${starLine(goal, '个')}`
   }
   if (o.type === 'timeLimit') {
-    return `限时得 ${o.score ?? 0} 分（当前 ${store.score} 分，3星需 ${star3(o.score ?? 0)} 分）`
+    const goal = o.score ?? 0
+    return `限时得 ${goal} 分（当前 ${store.score}）· ${starLine(goal, '分')}`
   }
   return ''
 })
@@ -507,14 +597,14 @@ watch(
           @tap="onUseItem(it.id)"
         >
           <text class="item-name">{{ it.name }}</text>
-          <text v-if="itemQty(it) > 0" class="item-badge">{{ itemQty(it) }}</text>
+          <text class="item-meta">{{ itemMeta(it) }}</text>
         </view>
         <text v-if="freezeLeft > 0" class="freeze-hint">冻结 {{ freezeLeft }}s</text>
       </view>
 
       <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
         <text v-if="store.combo > 0" class="combo-text">
-          连击 ×{{ store.combo }}<text class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
+          连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
         </text>
         <view class="combo-track">
           <view class="combo-fill" :style="{ width: comboBarWidth }" />
@@ -923,12 +1013,14 @@ watch(
   0% { box-shadow: 0 0 0 0 rgba(217, 74, 74, 0.5); }
   100% { box-shadow: 0 0 0 12rpx rgba(217, 74, 74, 0); }
 }
-.item-bar { width: 620rpx; display: flex; flex-direction: row; flex-wrap: wrap; gap: 12rpx; margin-bottom: 16rpx; align-items: center; }
-.item-btn { position: relative; padding: 10rpx 16rpx; background: #fff; border: 1rpx solid #d4c8b8; border-radius: 8rpx; }
+.item-bar { width: 620rpx; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 10rpx; margin-bottom: 12rpx; align-items: stretch; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.item-bar::-webkit-scrollbar { display: none; }
+.item-btn { flex: none; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6rpx 14rpx; background: #fff; border: 1rpx solid #d4c8b8; border-radius: 8rpx; }
 .item-btn-disabled { opacity: 0.4; background: #f0e8d8; }
-.item-name { font-size: 24rpx; color: #3a2e2e; }
-.item-badge { position: absolute; top: -12rpx; right: -12rpx; min-width: 32rpx; height: 32rpx; line-height: 32rpx; text-align: center; background: #d94a4a; color: #fff; font-size: 20rpx; border-radius: 16rpx; padding: 0 6rpx; }
-.freeze-hint { font-size: 22rpx; color: #4a90d9; margin-left: 12rpx; }
+.item-name { font-size: 24rpx; line-height: 1.25; color: #3a2e2e; white-space: nowrap; }
+.item-meta { font-size: 20rpx; line-height: 1.25; color: #8a7a6a; white-space: nowrap; }
+.item-btn-disabled .item-meta { color: #b0a090; }
+.freeze-hint { flex: none; align-self: center; font-size: 22rpx; color: #4a90d9; margin-left: 4rpx; }
 .hint-banner { width: 620rpx; background: #fffbeb; border: 1rpx solid #d4a017; border-radius: 8rpx; padding: 10rpx 16rpx; margin-bottom: 16rpx; text-align: center; }
 .hint-banner-text { font-size: 24rpx; color: #b8860b; font-weight: bold; }
 .found-hint {

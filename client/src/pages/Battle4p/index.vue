@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
@@ -12,6 +12,8 @@ import { useMatchQueue } from '../../composables/useMatchQueue'
 import { useMatchCountdown } from '../../composables/useMatchCountdown'
 
 const store = useGameStore()
+const queueSeconds = ref(0)
+let queueTimer: ReturnType<typeof setInterval> | null = null
 const { queuing, queueError, startQueue, cancelQueue } =
   useMatchQueue({
     size: 4,
@@ -34,6 +36,11 @@ const { queuing, queueError, startQueue, cancelQueue } =
 
 onLoad(() => {
   store.clearBattle4pState()
+  queueSeconds.value = 0
+  if (queueTimer) clearInterval(queueTimer)
+  queueTimer = setInterval(() => {
+    if (queuing.value) queueSeconds.value += 1
+  }, 1000)
   void startQueue()
 })
 
@@ -74,6 +81,7 @@ function onBackHome() {
 }
 
 onUnload(() => {
+  if (queueTimer) { clearInterval(queueTimer); queueTimer = null }
   if (queuing.value) void cancelQueue()
 })
 onBackPress(() => {
@@ -106,7 +114,7 @@ onBackPress(() => {
     <view v-if="queuing && phase === 'idle'" class="queuing">
       <view class="queuing-title">4人混战匹配中...</view>
       <view class="queuing-anim"><text class="queuing-dot">●</text><text class="queuing-dot">●</text><text class="queuing-dot">●</text></view>
-      <view class="queue-tip">30秒内未满4人将由AI补位</view>
+      <view class="queue-tip">已等待 {{ queueSeconds }}s · 30秒内未满4人将由AI补位</view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view class="cancel-btn" @tap="onCancel">取消匹配</view>
     </view>
@@ -125,7 +133,7 @@ onBackPress(() => {
     <view v-else-if="phase === 'playing'" class="playing">
       <view class="score-board-4p">
         <view v-for="p in players" :key="p.userId" class="side-4p" :class="{ mine: p.isMe }">
-          <text class="side-name-4p">{{ p.nickname }}<text v-if="p.isAi"> (AI)</text></text>
+          <text class="side-name-4p">{{ p.nickname }}</text>
           <text class="side-score-4p">{{ p.score }}</text>
           <text class="side-rank-4p">#{{ p.rank || '-' }}</text>
         </view>
@@ -133,7 +141,7 @@ onBackPress(() => {
       </view>
 
       <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
-        <text v-if="store.combo > 0" class="combo-text">连击 ×{{ store.combo }}<text class="combo-mult">（本次 +{{ store.comboBonus }}分）</text></text>
+        <text v-if="store.combo > 0" class="combo-text">连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text></text>
         <view class="combo-track"><view class="combo-fill" :style="{ width: comboBarWidth }" /></view>
       </view>
 
@@ -166,7 +174,7 @@ onBackPress(() => {
 </template>
 
 <style scoped>
-.battle { min-height: 100vh; background: #f5f0e8; display: flex; flex-direction: column; transition: background 0.15s; }
+.battle { box-sizing: border-box; min-height: calc(100vh - var(--window-top, 0px)); background: #f5f0e8; display: flex; flex-direction: column; transition: background 0.15s; }
 .battle-fail { background: #f8d8d8; }
 .queuing { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:40rpx; }
 .queuing-title { font-size:40rpx; font-weight:bold; color:#3a2e2e; }
@@ -183,10 +191,10 @@ onBackPress(() => {
 .playing{flex:1;display:flex;flex-direction:column;padding:24rpx 32rpx}
 .score-board-4p{display:flex;flex-direction:row;flex-wrap:wrap;gap:12rpx;background:#fff;border-radius:16rpx;border:2rpx solid #d4c8b8;padding:16rpx}
 .side-4p.mine{border:2rpx solid #d94a4a;background:#fff3e0}
-.side-4p{flex:1 1 22%;display:flex;flex-direction:column;align-items:center;background:#faf6ef;border-radius:8rpx;padding:8rpx}
-.side-name-4p{font-size:22rpx;color:#8a7a6a}
+.side-4p{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;background:#faf6ef;border-radius:8rpx;padding:8rpx 4rpx}
+.side-name-4p{display:block;width:100%;box-sizing:border-box;text-align:center;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:20rpx;color:#8a7a6a}
 .side-score-4p{font-size:32rpx;font-weight:bold;color:#3a2e2e}
-.side-rank-4p{font-size:20rpx;color:#e67e22}
+.side-rank-4p{font-size:18rpx;color:#e67e22}
 .timer-4p{width:100%;text-align:center;font-size:30rpx;font-weight:bold;color:#d94a4a;margin-top:8rpx}
 .combo-bar{width:100%;height:52rpx;margin-bottom:8rpx;overflow:hidden}
 .combo-idle{visibility:hidden}

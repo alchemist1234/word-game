@@ -153,7 +153,7 @@ function onLogout() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--window-top, 0px));
   background: #f5f0e8;
   padding: 120rpx 40rpx 60rpx;
   box-sizing: border-box;
@@ -206,12 +206,17 @@ function onLogout() {
 .menu-icon.challenge { background: #ff7043; }
 .daily-item { border-color: #a5d6a7; background: #f1f8e9; }
 .menu-label {
+  flex: none;
+  white-space: nowrap;
   font-size: 34rpx;
   font-weight: bold;
   color: #3a2e2e;
 }
 .menu-desc {
+  flex: 1;
+  min-width: 0;
   font-size: 24rpx;
+  line-height: 1.4;
   color: #8a7a6a;
 }
 .logout {

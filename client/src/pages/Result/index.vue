@@ -12,6 +12,8 @@ const showShareCard = ref(false)
 // 迭代9-1：结算页申请收录（本局未收录词 + 手输补报）
 const manualWord = ref('')
 const applyingWord = ref<string | null>(null)
+const showAllUnfound = ref(false)
+const showApplyPanel = ref(store.invalidAttempts.length > 0)
 const applyStatus = ref<Map<string, string>>(new Map())
 
 let applyLoadSeq = 0
@@ -163,6 +165,7 @@ function closeShare() {
 const sortedWords = computed(() =>
   [...store.foundWords].sort((a, b) => b.score - a.score),
 )
+const wordListScroll = computed(() => sortedWords.value.length > 5)
 
 // 成语数
 
@@ -257,7 +260,7 @@ function goDaily() {
       </view>
     </view>
 
-    <scroll-view class="word-list" scroll-y>
+    <scroll-view class="word-list" :class="{ 'word-list-scroll': wordListScroll }" scroll-y>
       <view
         v-for="fw in sortedWords"
         :key="fw.word"
@@ -274,8 +277,13 @@ function goDaily() {
     </scroll-view>
 
     <view v-if="store.unfoundWords.length > 0" class="unfound-section">
-      <text class="unfound-title">本局未找到的词（{{ store.unfoundWords.length }} 个）</text>
-      <scroll-view scroll-y class="unfound-list">
+      <view class="unfound-header">
+        <text class="unfound-title">本局未找到的词（{{ store.unfoundWords.length }} 个）</text>
+        <text class="unfound-toggle" @tap="showAllUnfound = !showAllUnfound">
+          {{ showAllUnfound ? '收起' : '展开' }}
+        </text>
+      </view>
+      <scroll-view v-if="showAllUnfound" scroll-y class="unfound-list">
         <view class="unfound-tags">
           <text
             v-for="uw in store.unfoundWords"
@@ -287,11 +295,17 @@ function goDaily() {
       </scroll-view>
     </view>
 
-    <view class="apply-section">
-      <view class="apply-header">
+    <view class="apply-section" :class="{ collapsed: !showApplyPanel }">
+      <view class="apply-header" @tap="showApplyPanel = !showApplyPanel">
         <text class="apply-title">本局未收录的词</text>
-        <text class="apply-mine" @tap="goWordApplies">我的申请 ›</text>
+        <text class="apply-mine" @tap.stop="goWordApplies">我的申请 ›</text>
       </view>
+      <text v-if="!showApplyPanel" class="apply-collapsed-hint" @tap="showApplyPanel = true">
+        {{ store.invalidAttempts.length > 0
+          ? `${store.invalidAttempts.length} 个词待申请 · 点此展开`
+          : '本局没有未收录词 · 点此手动补充' }}
+      </text>
+      <template v-if="showApplyPanel">
       <text v-if="store.invalidAttempts.length === 0" class="apply-empty">本局没有未收录的词，可手动补充</text>
       <view
         v-for="ia in store.invalidAttempts"
@@ -321,6 +335,7 @@ function goDaily() {
         </view>
       </view>
       <text class="apply-hint">达到阈值后进入待审核队列，审核通过后新对局可用；本局不加分</text>
+      </template>
     </view>
 
     <view v-if="canShareChallenge" class="share-section">
@@ -350,8 +365,9 @@ function goDaily() {
   display: flex;
   flex-direction: column;
   align-items: center;
+  box-sizing: border-box;
   padding: 60rpx 40rpx;
-  min-height: 100vh;
+  min-height: calc(100vh - var(--window-top, 0px));
   background: linear-gradient(180deg, #f5f0e8 0%, #ede4d3 100%);
 }
 .title {
@@ -473,7 +489,10 @@ function goDaily() {
 }
 .word-list {
   width: 100%;
-  flex: 1;
+  flex: none;
+}
+.word-list-scroll {
+  height: 560rpx;
   max-height: 560rpx;
 }
 .word-item {
@@ -535,11 +554,21 @@ function goDaily() {
   width: 100%;
   margin-top: 16rpx;
 }
+.unfound-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8rpx;
+}
 .unfound-title {
   font-size: 24rpx;
   color: #b0a090;
   display: block;
-  margin-bottom: 8rpx;
+}
+.unfound-toggle {
+  font-size: 22rpx;
+  color: #4a90d9;
 }
 .unfound-list {
   max-height: 180rpx;
@@ -581,6 +610,14 @@ function goDaily() {
 .apply-mine {
   font-size: 24rpx;
   color: #4a90d9;
+}
+.apply-section.collapsed .apply-header {
+  margin-bottom: 0;
+}
+.apply-collapsed-hint {
+  display: block;
+  font-size: 22rpx;
+  color: #8a7a6a;
 }
 .apply-empty {
   font-size: 24rpx;

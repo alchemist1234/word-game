@@ -474,6 +474,20 @@ export const useGameStore = defineStore('game', () => {
     return foundWords.value.some((item) => item.word === word)
   }
 
+  /**
+   * 重排道具：服务端会换网格并清空 found 集合，客户端必须同步，
+   * 否则后续提词按旧盘校验、本地判重也会误拦。
+   */
+  function applyShuffleGrid(nextGrid: string[][]): boolean {
+    if (!Array.isArray(nextGrid) || nextGrid.length === 0) return false
+    if (nextGrid.length !== grid.value.length) return false
+    grid.value = nextGrid
+    foundWords.value = []
+    selectedCells.value = []
+    clearFailureDisplay()
+    return true
+  }
+
   /** WebSocket 提词：优先 WS，WS 未连接/超时回退 HTTP，保证每日/好友等同体验 */
   async function submitSelection() {
     if (phase.value !== 'playing' || settling.value) return
@@ -1047,6 +1061,7 @@ export const useGameStore = defineStore('game', () => {
     selectCell,
     retreat,
     clearSelection,
+    applyShuffleGrid,
     submitSelection,
     endGame,
     retrySettlement,

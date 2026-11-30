@@ -34,7 +34,7 @@ import type {
   QueueStatusResult,
   RoomPlayer,
 } from './match.types'
-import { buildBattle4pPlayers, playerDisplayName } from './match.presenter'
+import { aiDisplayName, buildBattle4pPlayers, playerDisplayName } from './match.presenter'
 import {
   COUNTDOWN_SEC,
   DISCONNECT_GRACE_MS,
@@ -582,7 +582,7 @@ export class MatchService implements OnModuleDestroy {
 
   private sendMatchStart(room: MatchRoom, myUserId: number, mySid: string, opponent: UserEntity | null, aiId?: number, aiLevel?: string): void {
     if (aiId !== undefined) {
-      this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: `AI-${aiLevel}`, rankTier: 1 }, isAi: true, aiLevel })
+      this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: aiDisplayName(aiLevel), rankTier: 1 }, isAi: true, aiLevel })
       return
     }
     this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: opponent?.nickname ?? `玩家${opponent?.id ?? ''}`, rankTier: opponent?.rankTier ?? 1 } })
@@ -975,7 +975,7 @@ export class MatchService implements OnModuleDestroy {
     const oppSession = await this.redis.hgetall(`match_session:${oppSid}`)
     const oppScore = parseInt(oppSession.score || '0', 10)
     if (isAiOpp) {
-      this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: `AI-${room.players.get(opponentId)!.aiLevel}`, rankTier: 1 } })
+      this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: aiDisplayName(room.players.get(opponentId)?.aiLevel), rankTier: 1 } })
     } else {
       this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: opponent?.nickname ?? `玩家${opponentId}`, rankTier: opponent?.rankTier ?? 1 } })
     }

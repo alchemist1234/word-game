@@ -16,6 +16,8 @@ const store = useGameStore()
 // ===== 匹配阶段 =====
 const matchMode = String(uni.getStorageSync('matchMode') || 'casual')
 uni.removeStorageSync('matchMode')
+const queueSeconds = ref(0)
+let queueTimer: ReturnType<typeof setInterval> | null = null
 
 const { queuing, queueError, startQueue, cancelQueue } =
   useMatchQueue({
@@ -41,6 +43,11 @@ const { queuing, queueError, startQueue, cancelQueue } =
 
 onLoad(() => {
   store.resetMatch()
+  queueSeconds.value = 0
+  if (queueTimer) clearInterval(queueTimer)
+  queueTimer = setInterval(() => {
+    if (queuing.value) queueSeconds.value += 1
+  }, 1000)
   void startQueue()
 })
 
@@ -131,6 +138,7 @@ function onBackHome() {
 }
 
 onUnload(() => {
+  if (queueTimer) { clearInterval(queueTimer); queueTimer = null }
   if (queuing.value) void cancelQueue()
   if (oppFloatTimer) clearTimeout(oppFloatTimer)
 })
@@ -178,6 +186,7 @@ onBackPress(() => {
         <text class="queuing-dot">●</text>
         <text class="queuing-dot">●</text>
       </view>
+      <view class="queue-tip">已等待 {{ queueSeconds }}s · 30 秒内无真人将匹配 AI</view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view v-if="queueError" class="retry-btn" @tap="onCancel">返回大厅</view>
       <view v-else class="cancel-btn" @tap="onCancel">取消匹配</view>
@@ -217,7 +226,7 @@ onBackPress(() => {
 
       <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
         <text v-if="store.combo > 0" class="combo-text">
-          连击 ×{{ store.combo }}<text class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
+          连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
         </text>
         <view class="combo-track">
           <view class="combo-fill" :style="{ width: comboBarWidth }" />
@@ -294,7 +303,8 @@ onBackPress(() => {
 
 <style scoped>
 .battle {
-  min-height: 100vh;
+  box-sizing: border-box;
+  min-height: calc(100vh - var(--window-top, 0px));
   background: #f5f0e8;
   display: flex;
   flex-direction: column;
@@ -327,6 +337,7 @@ onBackPress(() => {
   50% { opacity: 1; }
 }
 .queue-error { font-size: 28rpx; color: #d94a4a; }
+.queue-tip { font-size: 24rpx; color: #8a7a6a; text-align: center; padding: 0 40rpx; }
 .cancel-btn, .retry-btn {
   padding: 20rpx 80rpx;
   border-radius: 40rpx;

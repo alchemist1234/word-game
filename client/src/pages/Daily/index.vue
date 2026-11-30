@@ -72,7 +72,7 @@ function onHome() {
 </template>
 
 <style scoped>
-.daily { display: flex; flex-direction: column; align-items: center; padding: 80rpx 40rpx; min-height: 100vh; background: #f5f0e8; }
+.daily { display: flex; flex-direction: column; align-items: center; box-sizing: border-box; padding: 80rpx 40rpx; min-height: calc(100vh - var(--window-top, 0px)); background: #f5f0e8; }
 .card { width: 100%; background: #fff; border-radius: 16rpx; padding: 40rpx; box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 16rpx; }
 .title { font-size: 48rpx; font-weight: bold; color: #3a2e2e; }
 .date { font-size: 26rpx; color: #8a7a6a; }
