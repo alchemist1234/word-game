@@ -1,9 +1,41 @@
 // 音效系统（H5 Web Audio 合成，对齐迭代3详细设计 §8）
 // 小程序端 getCtx 返回 null 静默（音频文件留迭代6真机调试，技术债）
 
+import { ref } from 'vue'
+
+const SOUND_MUTED_KEY = 'soundMuted'
+
+/** 全局静音状态：所有音效入口共享，切换后立即生效并持久化。 */
+export const soundMuted = ref(false)
+
+try {
+  if (typeof uni !== 'undefined') {
+    soundMuted.value = uni.getStorageSync(SOUND_MUTED_KEY) === 1
+  }
+} catch {
+  // 非 uni 环境（如纯单测）保持默认开
+}
+
+export function setSoundMuted(next: boolean): void {
+  soundMuted.value = next
+  try {
+    if (typeof uni !== 'undefined') {
+      uni.setStorageSync(SOUND_MUTED_KEY, next ? 1 : 0)
+    }
+  } catch {
+    // 存储失败不影响本次会话
+  }
+}
+
+export function toggleSound(): boolean {
+  setSoundMuted(!soundMuted.value)
+  return soundMuted.value
+}
+
 let audioCtx: AudioContext | null = null
 
 function getCtx(): AudioContext | null {
+  if (soundMuted.value) return null
   if (typeof window !== 'undefined' && 'AudioContext' in window) {
     if (!audioCtx) {
       audioCtx = new window.AudioContext()

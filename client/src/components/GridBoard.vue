@@ -8,7 +8,7 @@ import {
   getCurrentInstance,
 } from 'vue'
 import type { CellPos } from '../core/types'
-import { hitCell } from '../core/gridHit'
+import { cellsAlongSegment, hitCell } from '../core/gridHit'
 
 /**
  * GridBoard 网格连线交互组件（对齐详细设计 §6/§7.4）
@@ -41,6 +41,8 @@ const size = computed(() => props.grid.length)
 const boardRect = ref<BoardRect>({ left: 0, top: 0, width: 0, height: 0 })
 // 实时校准值（非响应式：mousedown capture 中更新不触发重渲染中断）
 let liveBoardRect = { left: 0, top: 0, width: 0, height: 0 }
+// 上一次已处理的指针位置：快速滑动时用它和当前点补出中间格子
+let lastMovePoint: { x: number; y: number } | null = null
 let disposed = false
 const cleanupFns: Array<() => void> = []
 const measureTimers: Array<ReturnType<typeof setTimeout>> = []
@@ -133,13 +135,16 @@ onUnmounted(() => {
   measureTimers.length = 0
 })
 
+function currentRect(): BoardRect {
+  return liveBoardRect.width > 0 ? liveBoardRect : boardRect.value
+}
+
 function hitTest(x: number, y: number): CellPos | null {
   // 行列分别按宽/高等分（core/gridHit 纯函数，已单测）：
   // board 非正方形（布局拉伸）时格子视觉行高 = height/size，
   // 用单一宽度 cs 算行索引会系统性偏差（点击行上半部分被算到上方格子）
   // 位置优先用指针按下时校准的 liveBoardRect（滚动/窗口 resize 后准确），未校准回退 boardRect
-  const rect = liveBoardRect.width > 0 ? liveBoardRect : boardRect.value
-  return hitCell(rect, size.value, x, y)
+  return hitCell(currentRect(), size.value, x, y)
 }
 
 function sameCell(a: CellPos, b: CellPos): boolean {
@@ -158,8 +163,24 @@ const DIRS8: ReadonlyArray<readonly [number, number]> = [
   [-1, 1], // 7  右上
 ]
 
+// 追加一个命中格：只做相邻/回退/去重，方向判定在调用方完成
+function appendHit(hit: CellPos): void {
+  const cells = props.selectedCells
+  if (cells.length === 0) return
+  const current = cells[cells.length - 1]
+  if (sameCell(hit, current)) return
+  if (Math.abs(hit.row - current.row) > 1 || Math.abs(hit.col - current.col) > 1) return
+  if (cells.length >= 2 && sameCell(hit, cells[cells.length - 2])) {
+    emit('retreat')
+    return
+  }
+  if (cells.some((c) => sameCell(c, hit))) return
+  emit('select', hit)
+}
+
 // 统一指针处理
 function handleStart(x: number, y: number) {
+  lastMovePoint = { x, y }
   const cell = hitTest(x, y)
   if (!cell) return
   emit('clear')
@@ -172,30 +193,43 @@ function handleStart(x: number, y: number) {
  * 解决：未进入格子即选中、边界闪烁、斜向误触。
  */
 function handleMove(x: number, y: number) {
-  if (props.selectedCells.length === 0) return
+  if (props.selectedCells.length === 0) {
+    lastMovePoint = { x, y }
+    return
+  }
+  const from = lastMovePoint ?? { x, y }
+  lastMovePoint = { x, y }
   const cells = props.selectedCells
   const current = cells[cells.length - 1]
   // 行列分别按宽/高等分（与 hitTest 一致，board 非正方形时行中心准确）
-  const useLive = liveBoardRect.width > 0
-  const csW = (useLive ? liveBoardRect.width : boardRect.value.width) / size.value
-  const csH = (useLive ? liveBoardRect.height : boardRect.value.height) / size.value
+  const rect = currentRect()
+  const csW = rect.width / size.value
+  const csH = rect.height / size.value
   if (csW <= 0 || csH <= 0) return
-  const left = useLive ? liveBoardRect.left : boardRect.value.left
-  const top = useLive ? liveBoardRect.top : boardRect.value.top
 
   // 1. 必须命中其他格子（进入方格才考虑）
   const hit = hitTest(x, y)
   if (!hit || sameCell(hit, current)) return
 
-  // 2. 手指相对 current 中心的位移（用于方向判定）
+  // 2. 快速滑动：一次事件跨了多格，按线段补出中间格
+  const adjacent =
+    Math.abs(hit.row - current.row) <= 1 &&
+    Math.abs(hit.col - current.col) <= 1
+  if (!adjacent) {
+    const crossed = cellsAlongSegment(rect, size.value, from, { x, y })
+    for (const cell of crossed) appendHit(cell)
+    return
+  }
+
+  // 3. 手指相对 current 中心的位移（用于方向判定）
   const cx = current.col * csW + csW / 2
   const cy = current.row * csH + csH / 2
-  const dx = x - left - cx
-  const dy = y - top - cy
+  const dx = x - rect.left - cx
+  const dy = y - rect.top - cy
   const dist = Math.sqrt(dx * dx + dy * dy)
   if (dist < csW * 0.2) return // 位移太小，方向不可靠
 
-  // 3. 方向一致性：命中格方向 == 手指移动方向
+  // 4. 方向一致性：命中格方向 == 手指移动方向
   const hitDirRow = Math.sign(hit.row - current.row)
   const hitDirCol = Math.sign(hit.col - current.col)
   const angle = Math.atan2(dy, dx)
@@ -204,19 +238,12 @@ function handleMove(x: number, y: number) {
   const [moveDr, moveDc] = DIRS8[sector]
   if (hitDirRow !== moveDr || hitDirCol !== moveDc) return // 方向不一致，忽略
 
-  // 4. 必须相邻（防跳格）
-  if (Math.abs(hit.row - current.row) > 1 || Math.abs(hit.col - current.col) > 1) return
-
   // 5. 回退 / 已选 / 追加
-  if (cells.length >= 2 && sameCell(hit, cells[cells.length - 2])) {
-    emit('retreat')
-    return
-  }
-  if (cells.some((c) => sameCell(c, hit))) return
-  emit('select', hit)
+  appendHit(hit)
 }
 
 function handleEnd() {
+  lastMovePoint = null
   emit('submit')
 }
 
@@ -383,8 +410,8 @@ const failedLines = computed<LineSeg[]>(() =>
 <style scoped>
 .board {
   position: relative;
-  width: 620rpx;
-  height: 620rpx;
+  width: 100%;
+  height: 100%;
   display: flex;
   flex-direction: column;
   user-select: none;

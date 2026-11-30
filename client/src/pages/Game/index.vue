@@ -3,6 +3,7 @@ import { ref, computed, watch, onUnmounted } from 'vue'
 import { onShow, onBackPress, onUnload } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
+import SoundToggle from '../../components/SoundToggle.vue'
 import type { CellPos } from '../../core/types'
 import { foundCellSet } from '../../core/rarity'
 import { describeStartError } from '../../core/startError'
@@ -24,6 +25,27 @@ const freezeLeft = ref(0)
 const inventoryMap = ref<Map<string, number>>(new Map())
 const economyInfo = ref<{ coins: number; diamonds: number } | null>(null)
 const usageMap = ref<Map<string, number>>(new Map())
+/**
+ * 棋盘尺寸：宽度取 88vw，高度预留 HUD/词条/申请位（约 250px）。
+ * 320×568 约 274px，375×667 约 330px，390×844 约 343px。
+ */
+const boardSize = ref('620rpx')
+
+function computeBoardSize(): void {
+  try {
+    const info = uni.getSystemInfoSync()
+    const width = info.windowWidth ?? 375
+    const height = info.windowHeight ?? 667
+    const size = Math.max(220, Math.min(width * 0.88, height - 250))
+    boardSize.value = `${Math.round(size)}px`
+  } catch {
+    boardSize.value = '620rpx'
+  }
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('resize', computeBoardSize)
+}
 
 const levelItems = computed(() =>
   itemConfigs.value.filter(
@@ -180,6 +202,7 @@ async function loadItems() {
 
 onShow(() => {
   // 同一局的生命周期内保留使用次数；页面重建时会重新初始化。
+  computeBoardSize()
   loadItems()
 })
 
@@ -494,6 +517,9 @@ let floatTimer: ReturnType<typeof setTimeout> | null = null
 onUnmounted(() => {
   if (freezeTimer) clearInterval(freezeTimer)
   if (floatTimer) clearTimeout(floatTimer)
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', computeBoardSize)
+  }
 })
 
 const floatColorClass = computed(() => {
@@ -578,6 +604,7 @@ watch(
           <text v-if="store.isBossLevel" class="boss-label">Boss</text>
         </view>
         <view class="topbar-right">
+          <SoundToggle />
           <text v-if="economyInfo" class="eco-mini">🪙 {{ economyInfo.coins }}</text>
           <text v-if="economyInfo" class="eco-mini">💎 {{ economyInfo.diamonds }}</text>
           <text class="score">{{ store.score }}<text class="score-unit">分</text></text>
@@ -612,7 +639,18 @@ watch(
       </view>
 
       <view class="word-area">
-        <view class="current-word">
+        <view v-if="showApplyEntry && store.lastFailWord" class="apply-entry">
+          <text class="apply-text">“{{ store.lastFailWord }}”暂未收录</text>
+          <view
+            v-if="!store.hasWordApplied(store.lastFailWord)"
+            class="apply-btn"
+            @tap="onApplyWord"
+          >
+            <text class="apply-btn-text">{{ applying ? '提交中...' : '申请收录' }}</text>
+          </view>
+          <text v-else class="apply-done">{{ applyHint || '已申请' }}</text>
+        </view>
+        <view v-else class="current-word">
           <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
           <text v-else-if="failureText" class="word-text word-error">{{ failureText }}</text>
           <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
@@ -625,21 +663,11 @@ watch(
         </view>
       </view>
 
-      <view v-if="showApplyEntry && store.lastFailWord" class="apply-slot">
-        <view class="apply-entry">
-          <text class="apply-text">“{{ store.lastFailWord }}”暂未收录</text>
-          <view
-            v-if="!store.hasWordApplied(store.lastFailWord)"
-            class="apply-btn"
-            @tap="onApplyWord"
-          >
-            <text class="apply-btn-text">{{ applying ? '提交中...' : '申请收录' }}</text>
-          </view>
-          <text v-else class="apply-done">{{ applyHint || '已申请' }}</text>
-        </view>
-      </view>
-
-      <view class="board-area" :class="{ 'board-fail': failFlash }">
+      <view
+        class="board-area"
+        :class="{ 'board-fail': failFlash }"
+        :style="{ width: boardSize, height: boardSize }"
+      >
         <GridBoard
           v-if="grid.length > 0"
           :grid="grid"
@@ -674,6 +702,7 @@ watch(
 
 <style scoped>
 .game {
+  --content-width: 88vw;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -729,7 +758,7 @@ watch(
   font-weight: bold;
 }
 .settle-error {
-  width: 680rpx;
+  width: var(--content-width);
   margin: 20rpx auto 0;
   padding: 20rpx;
   background: #fff3e0;
@@ -752,7 +781,7 @@ watch(
   font-size: 24rpx;
 }
 .error-banner {
-  width: 620rpx;
+  width: var(--content-width);
   padding: 16rpx;
   margin-bottom: 12rpx;
   border-radius: 8rpx;
@@ -763,7 +792,7 @@ watch(
   text-align: center;
 }
 .mode-banner {
-  width: 620rpx;
+  width: var(--content-width);
   padding: 12rpx 16rpx;
   border-radius: 8rpx;
   text-align: center;
@@ -774,7 +803,7 @@ watch(
 .daily-banner { background: #e8f5e9; color: #2e7d32; border: 1rpx solid #a5d6a7; }
 .challenge-banner { background: #fff3e0; color: #e65100; border: 1rpx solid #ffcc80; }
 .topbar {
-  width: 620rpx;
+  width: var(--content-width);
   display: flex;
   flex-direction: row;
   justify-content: space-between;
@@ -832,7 +861,7 @@ watch(
   line-height: 1.5;
 }
 .objective-banner {
-  width: 620rpx;
+  width: var(--content-width);
   background: #e8f0fe;
   border: 1rpx solid #4a90d9;
   border-radius: 8rpx;
@@ -846,7 +875,7 @@ watch(
   font-weight: bold;
 }
 .combo-bar {
-  width: 620rpx;
+  width: var(--content-width);
   height: 52rpx; /* 固定高度占位：连击条显隐不影响网格布局，避免 hitTest 错位 */
   margin-bottom: 8rpx;
   overflow: hidden;
@@ -886,10 +915,13 @@ watch(
   justify-content: center;
 }
 .word-area {
-  width: 620rpx;
+  width: var(--content-width);
   height: 80rpx;
   position: relative;
   margin-bottom: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .word-text {
   font-size: 44rpx;
@@ -905,14 +937,6 @@ watch(
 .word-placeholder {
   font-size: 28rpx;
   color: #b0a090;
-}
-.apply-slot {
-  width: 620rpx;
-  min-height: 56rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 8rpx;
 }
 .apply-entry {
   display: flex;
@@ -977,7 +1001,7 @@ watch(
   transform: translate(-50%, 0);
 }
 .found-words {
-  width: 620rpx;
+  width: var(--content-width);
   height: 52rpx;
   margin-top: 10rpx;
   display: flex;
@@ -999,8 +1023,8 @@ watch(
   color: #8a7a6a;
 }
 .board-area {
-  width: 620rpx;
-  height: 620rpx;
+  width: var(--content-width);
+  height: var(--content-width);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1013,7 +1037,7 @@ watch(
   0% { box-shadow: 0 0 0 0 rgba(217, 74, 74, 0.5); }
   100% { box-shadow: 0 0 0 12rpx rgba(217, 74, 74, 0); }
 }
-.item-bar { width: 620rpx; display: flex; flex-direction: row; flex-wrap: nowrap; gap: 10rpx; margin-bottom: 12rpx; align-items: stretch; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
+.item-bar { width: var(--content-width); display: flex; flex-direction: row; flex-wrap: nowrap; gap: 10rpx; margin-bottom: 12rpx; align-items: stretch; overflow-x: auto; overflow-y: hidden; -webkit-overflow-scrolling: touch; }
 .item-bar::-webkit-scrollbar { display: none; }
 .item-btn { flex: none; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6rpx 14rpx; background: #fff; border: 1rpx solid #d4c8b8; border-radius: 8rpx; }
 .item-btn-disabled { opacity: 0.4; background: #f0e8d8; }
@@ -1021,7 +1045,7 @@ watch(
 .item-meta { font-size: 20rpx; line-height: 1.25; color: #8a7a6a; white-space: nowrap; }
 .item-btn-disabled .item-meta { color: #b0a090; }
 .freeze-hint { flex: none; align-self: center; font-size: 22rpx; color: #4a90d9; margin-left: 4rpx; }
-.hint-banner { width: 620rpx; background: #fffbeb; border: 1rpx solid #d4a017; border-radius: 8rpx; padding: 10rpx 16rpx; margin-bottom: 16rpx; text-align: center; }
+.hint-banner { width: var(--content-width); background: #fffbeb; border: 1rpx solid #d4a017; border-radius: 8rpx; padding: 10rpx 16rpx; margin-bottom: 16rpx; text-align: center; }
 .hint-banner-text { font-size: 24rpx; color: #b8860b; font-weight: bold; }
 .found-hint {
   font-size: 22rpx;

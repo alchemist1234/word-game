@@ -174,7 +174,7 @@ onBackPress(() => {
 </template>
 
 <style scoped>
-.battle { box-sizing: border-box; min-height: calc(100vh - var(--window-top, 0px)); background: #f5f0e8; display: flex; flex-direction: column; transition: background 0.15s; }
+.battle { --content-width: 88vw; box-sizing: border-box; min-height: calc(100vh - var(--window-top, 0px)); background: #f5f0e8; display: flex; flex-direction: column; transition: background 0.15s; }
 .battle-fail { background: #f8d8d8; }
 .queuing { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:40rpx; }
 .queuing-title { font-size:40rpx; font-weight:bold; color:#3a2e2e; }
@@ -205,8 +205,8 @@ onBackPress(() => {
 .current-word{height:72rpx;display:flex;align-items:center;justify-content:center;margin:16rpx 0}
 .word-text{font-size:40rpx;font-weight:bold;color:#3a2e2e;letter-spacing:8rpx}
 .word-placeholder{font-size:28rpx;color:#b0a090}
-.board-wrap{width:620rpx;height:620rpx;align-self:center;display:flex;justify-content:center;align-items:center}
-.found-words{width:620rpx;max-height:150rpx;margin-top:16rpx;align-self:center;display:flex;flex-wrap:wrap;align-content:flex-start;overflow-y:auto}
+.board-wrap{width:var(--content-width);height:var(--content-width);align-self:center;display:flex;justify-content:center;align-items:center}
+.found-words{width:var(--content-width);max-height:150rpx;margin-top:16rpx;align-self:center;display:flex;flex-wrap:wrap;align-content:flex-start;overflow-y:auto}
 .found-hint{font-size:22rpx;color:#b0a090;padding:8rpx 0}
 .word-tag{font-size:22rpx;line-height:1.2;padding:4rpx 12rpx;margin:4rpx;border:1rpx solid;border-radius:8rpx;background:#fff}
 .tag-idiom{color:#b8860b;border-color:#d4a017}

@@ -36,3 +36,39 @@ export function hitCell(
   if (row < 0 || row >= size || col < 0 || col >= size) return null
   return { row, col }
 }
+
+export interface Point {
+  x: number
+  y: number
+}
+
+/**
+ * 快速滑动补格：返回从 from 到 to 线段经过的格子序列（按经过顺序去重）。
+ * 只做几何采样，不判定方向/相邻/重复；调用方按当前已选路径逐格处理。
+ */
+export function cellsAlongSegment(
+  rect: Rect,
+  size: number,
+  from: Point,
+  to: Point,
+): HitCell[] {
+  if (size <= 0 || rect.width <= 0 || rect.height <= 0) return []
+  const cellSize = Math.min(rect.width, rect.height) / size
+  if (!Number.isFinite(cellSize) || cellSize <= 0) return []
+  const step = Math.max(1, cellSize / 4)
+  const dx = to.x - from.x
+  const dy = to.y - from.y
+  const distance = Math.sqrt(dx * dx + dy * dy)
+  const count = Math.max(1, Math.ceil(distance / step))
+  const result: HitCell[] = []
+  for (let i = 1; i <= count; i++) {
+    const t = i / count
+    const cell = hitCell(rect, size, from.x + dx * t, from.y + dy * t)
+    if (!cell) continue
+    const prev = result[result.length - 1]
+    if (!prev || prev.row !== cell.row || prev.col !== cell.col) {
+      result.push(cell)
+    }
+  }
+  return result
+}

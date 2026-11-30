@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { fetchEconomy, fetchRankMe } from '../../api'
 import { logout } from '../../utils/session'
+import SoundToggle from '../../components/SoundToggle.vue'
 
 /** 大厅首页（GDD §6.1 P0 + 迭代7：每日/排行榜入口 + 迭代8a：段位/4人/经济） */
 const economy = ref<{ coins: number; diamonds: number; stamina: number; maxStamina: number; nextRecoverAt: string | null; rankTier: number } | null>(null)
@@ -76,6 +77,7 @@ function onLogout() {
 
 <template>
   <view class="home">
+    <SoundToggle class="home-sound" />
     <view class="title">字海寻词</view>
     <view class="subtitle">连线组词 · 实时竞技</view>
     <view v-if="economy" class="economy-bar">
@@ -150,6 +152,7 @@ function onLogout() {
 
 <style scoped>
 .home {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -157,6 +160,11 @@ function onLogout() {
   background: #f5f0e8;
   padding: 120rpx 40rpx 60rpx;
   box-sizing: border-box;
+}
+.home-sound {
+  position: absolute;
+  top: 20rpx;
+  right: 32rpx;
 }
 .title {
   font-size: 72rpx;

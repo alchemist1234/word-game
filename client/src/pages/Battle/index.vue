@@ -303,6 +303,7 @@ onBackPress(() => {
 
 <style scoped>
 .battle {
+  --content-width: 88vw;
   box-sizing: border-box;
   min-height: calc(100vh - var(--window-top, 0px));
   background: #f5f0e8;
@@ -431,15 +432,15 @@ onBackPress(() => {
 .word-placeholder { font-size: 28rpx; color: #b0a090; }
 
 .board-wrap {
-  width: 620rpx;
-  height: 620rpx;
+  width: var(--content-width);
+  height: var(--content-width);
   align-self: center;
   display: flex;
   justify-content: center;
   align-items: center;
 }
 .found-words {
-  width: 620rpx;
+  width: var(--content-width);
   max-height: 150rpx;
   margin-top: 16rpx;
   align-self: center;

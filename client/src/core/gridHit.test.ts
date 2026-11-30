@@ -1,4 +1,4 @@
-import { hitCell } from './gridHit'
+import { cellsAlongSegment, hitCell } from './gridHit'
 import { describe, it, expect } from 'vitest'
 
 const square = { left: 0, top: 0, width: 400, height: 400 }
@@ -61,5 +61,48 @@ describe('hitCell：非法矩形', () => {
   it('宽高为 0 或 size 为 0 返回 null', () => {
     expect(hitCell({ left: 0, top: 0, width: 0, height: 0 }, 4, 10, 10)).toBeNull()
     expect(hitCell(square, 0, 10, 10)).toBeNull()
+  })
+})
+
+
+describe('cellsAlongSegment：快速滑动补格', () => {
+  it('横向划过 4 格时返回逐格序列', () => {
+    const cells = cellsAlongSegment(square, 4, { x: 50, y: 50 }, { x: 350, y: 50 })
+    expect(cells).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+      { row: 0, col: 2 },
+      { row: 0, col: 3 },
+    ])
+  })
+
+  it('纵向划过时按行返回', () => {
+    const cells = cellsAlongSegment(square, 4, { x: 50, y: 50 }, { x: 50, y: 350 })
+    expect(cells.map((c) => c.row)).toEqual([0, 1, 2, 3])
+    expect(cells.every((c) => c.col === 0)).toBe(true)
+  })
+
+  it('斜向快速滑动补出中间格', () => {
+    const cells = cellsAlongSegment(square, 4, { x: 50, y: 50 }, { x: 250, y: 250 })
+    expect(cells).toEqual([
+      { row: 0, col: 0 },
+      { row: 1, col: 1 },
+      { row: 2, col: 2 },
+    ])
+  })
+
+  it('原地/短距离返回当前格', () => {
+    const cells = cellsAlongSegment(square, 4, { x: 50, y: 50 }, { x: 60, y: 55 })
+    expect(cells).toEqual([{ row: 0, col: 0 }])
+  })
+
+  it('越界结束时不返回棋盘外格子', () => {
+    const cells = cellsAlongSegment(square, 4, { x: 50, y: 50 }, { x: 500, y: 50 })
+    expect(cells[cells.length - 1]).toEqual({ row: 0, col: 3 })
+  })
+
+  it('无效矩形或尺寸返回空数组', () => {
+    expect(cellsAlongSegment({ left: 0, top: 0, width: 0, height: 400 }, 4, { x: 0, y: 0 }, { x: 10, y: 10 })).toEqual([])
+    expect(cellsAlongSegment(square, 0, { x: 0, y: 0 }, { x: 10, y: 10 })).toEqual([])
   })
 })
