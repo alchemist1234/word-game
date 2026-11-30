@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { CellPos, FoundWord, GamePhase, Rarity } from '../core/types'
+import { describeStartError } from '../core/startError'
 import {
   fetchGrid,
   endGame as endGameApi,
@@ -21,6 +22,10 @@ const GAME_DURATION = 90
 
 let timerId: ReturnType<typeof setInterval> | null = null
 let requestSequence = 0
+/** 自增的开局序号：resetState/abandon 会作废在途的开局请求，避免人已离开还启动计时 */
+let startSequence = 0
+/** 失败路径提示的自动消失计时（模块级：一个页面同时只有一个 store 实例） */
+let failureTimer: ReturnType<typeof setTimeout> | null = null
 
 interface PendingWord {
   requestId: string
@@ -47,6 +52,16 @@ export const useGameStore = defineStore('game', () => {
   const lastFailWord = ref<string | null>(null)
   const lastFailReason = ref<string | null>(null)
   const appliedWords = ref<string[]>([])
+  // 划词失败提示：短暂显示失败词与红色路径，不阻塞下一次划词
+  const failureNotice = ref<{ word: string; reason: string } | null>(null)
+  const failedCells = ref<CellPos[]>([])
+  // 开局失败态（与游戏内 WS errorMsg 区分）
+  const startError = ref<string | null>(null)
+  const startErrorRetryable = ref(true)
+  // 闯关结算奖励（P0-4）
+  const rewardCoins = ref(0)
+  const firstClear = ref(false)
+  const newUnlocked = ref<string[]>([])
 
   /** 迭代9-1：记录一次未收录失败，连击（提交）满2次才列入申请视野 */
   function trackInvalidAttempt(word: string, cells: CellPos[]) {
@@ -58,6 +73,52 @@ export const useGameStore = defineStore('game', () => {
   }
   function isInvalidListed(word: string): boolean {
     return invalidAttempts.value.some((a) => a.word === word)
+  }
+
+  /** 清掉“失败词/红色路径”的临时显示，不清理用于申请收录的 lastFailWord。 */
+  function clearFailureDisplay() {
+    if (failureTimer) {
+      clearTimeout(failureTimer)
+      failureTimer = null
+    }
+    failureNotice.value = null
+    failedCells.value = []
+  }
+
+  /**
+   * 记录一次失败尝试。
+   * - lastFailWord/lastFailReason 供“申请收录”等长生命周期入口使用；
+   * - failureNotice/failedCells 只短暂显示，若玩家已经开始了下一次选择则不打扰。
+   */
+  function setFailure(
+    word: string,
+    reason: string,
+    cells: CellPos[],
+    force = false,
+  ) {
+    lastFailWord.value = word
+    lastFailReason.value = reason
+    if (!force && selectedCells.value.length > 0) return
+    if (failureTimer) clearTimeout(failureTimer)
+    failureNotice.value = { word, reason }
+    failedCells.value = cells
+    failureTimer = setTimeout(() => {
+      failureTimer = null
+      failureNotice.value = null
+      failedCells.value = []
+    }, 1600)
+  }
+
+  function setStartError(message: string, retryable = true) {
+    startError.value = message
+    startErrorRetryable.value = retryable
+    phase.value = 'idle'
+    loading.value = false
+  }
+
+  function clearStartError() {
+    startError.value = null
+    startErrorRetryable.value = true
   }
   const loading = ref(false)
   const errorMsg = ref<string | null>(null)
@@ -214,6 +275,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function resetState() {
+    startSequence += 1
     selectedCells.value = []
     foundWords.value = []
     score.value = 0
@@ -241,6 +303,12 @@ export const useGameStore = defineStore('game', () => {
     lastFailReason.value = null
     appliedWords.value = []
     freezeUntil.value = null
+    clearFailureDisplay()
+    startError.value = null
+    startErrorRetryable.value = true
+    rewardCoins.value = 0
+    firstClear.value = false
+    newUnlocked.value = []
   }
 
   function clearDailyChallengeState() {
@@ -265,20 +333,28 @@ export const useGameStore = defineStore('game', () => {
     levelMode.value = false
     levelId.value = ''
     objective.value = null
+    grid.value = []
+    matchSessionId.value = ''
+    clearStartError()
     loading.value = true
     phase.value = 'playing'
+    const seq = startSequence
     try {
       const res = await fetchGrid(5, 'standard')
+      if (seq !== startSequence) return
       matchSessionId.value = res.matchSessionId
       grid.value = res.grid
       timeLeft.value = res.duration
       timerId = setInterval(tick, 1000)
     } catch (e) {
-      errorMsg.value = '网格加载失败，请确认后端服务已启动'
+      if (seq !== startSequence) return
       console.error('fetchGrid failed', e)
-      phase.value = 'idle'
+      grid.value = []
+      matchSessionId.value = ''
+      const info = describeStartError(e, '网格加载失败，请重试')
+      setStartError(info.message, info.retryable)
     } finally {
-      loading.value = false
+      if (seq === startSequence) loading.value = false
     }
   }
 
@@ -292,10 +368,15 @@ export const useGameStore = defineStore('game', () => {
     levelId.value = id
     canNext.value = false
     nextLevelId.value = null
+    grid.value = []
+    matchSessionId.value = ''
+    clearStartError()
     loading.value = true
     phase.value = 'playing'
+    const seq = startSequence
     try {
       const res = await startLevelApi(id)
+      if (seq !== startSequence) return
       matchSessionId.value = res.matchSessionId
       grid.value = res.grid
       timeLeft.value = res.duration
@@ -304,11 +385,14 @@ export const useGameStore = defineStore('game', () => {
       isBossLevel.value = res.boss ?? false
       timerId = setInterval(tick, 1000)
     } catch (e) {
-      errorMsg.value = '关卡加载失败'
+      if (seq !== startSequence) return
       console.error('startLevel failed', e)
-      phase.value = 'idle'
+      grid.value = []
+      matchSessionId.value = ''
+      const info = describeStartError(e, '关卡加载失败，请重试')
+      setStartError(info.message, info.retryable)
     } finally {
-      loading.value = false
+      if (seq === startSequence) loading.value = false
     }
   }
 
@@ -325,6 +409,7 @@ export const useGameStore = defineStore('game', () => {
     matchSessionId.value = res.matchSessionId
     grid.value = res.grid
     timeLeft.value = res.duration
+    clearStartError()
     phase.value = 'playing'
     timerId = setInterval(tick, 1000)
   }
@@ -343,6 +428,7 @@ export const useGameStore = defineStore('game', () => {
     matchSessionId.value = res.matchSessionId
     grid.value = res.grid
     timeLeft.value = res.duration
+    clearStartError()
     phase.value = 'playing'
     timerId = setInterval(tick, 1000)
   }
@@ -370,6 +456,8 @@ export const useGameStore = defineStore('game', () => {
 
   function selectCell(cell: CellPos) {
     if (phase.value !== 'playing' || settling.value) return
+    // 新一次划词立即收起上一次的红色失败路径
+    clearFailureDisplay()
     selectedCells.value.push(cell)
   }
 
@@ -382,6 +470,10 @@ export const useGameStore = defineStore('game', () => {
     selectedCells.value = []
   }
 
+  function isFoundWord(word: string): boolean {
+    return foundWords.value.some((item) => item.word === word)
+  }
+
   /** WebSocket 提词：优先 WS，WS 未连接/超时回退 HTTP，保证每日/好友等同体验 */
   async function submitSelection() {
     if (phase.value !== 'playing' || settling.value) return
@@ -391,9 +483,18 @@ export const useGameStore = defineStore('game', () => {
 
     if (cells.length < 2) return
 
-    // 新一轮提交：清掉上一轮失败入口
+    // 新一轮提交：清掉上一轮失败入口和失败路径
     lastFailWord.value = null
     lastFailReason.value = null
+    clearFailureDisplay()
+
+    // 本地判重：已找到的词不再发请求，立即给出反馈
+    if (isFoundWord(word)) {
+      lastFeedback.value = 'duplicate'
+      setFailure(word, 'duplicate', cells, true)
+      return
+    }
+
     // 记录待匹配的词（requestId 让乱序响应仍能准确归属）
     const requestId = `${Date.now()}-${++requestSequence}`
     const sid = matchSessionId.value
@@ -416,6 +517,7 @@ export const useGameStore = defineStore('game', () => {
         } catch {
           pendingWords.value = pendingWords.value.filter((item) => item.requestId !== requestId)
           lastFeedback.value = 'fail'
+          setFailure(pending.word, 'request_failed', pending.cells)
         }
       }, 1500)
     } else {
@@ -425,6 +527,7 @@ export const useGameStore = defineStore('game', () => {
       } catch {
         pendingWords.value = pendingWords.value.filter((item) => item.requestId !== requestId)
         lastFeedback.value = 'fail'
+        setFailure(word, 'request_failed', cells)
       }
     }
   }
@@ -444,6 +547,9 @@ export const useGameStore = defineStore('game', () => {
       lastFeedback.value = 'success'
       lastFloatScore.value = res.score
       lastFoundRarity.value = res.rarity ?? null
+      lastFailWord.value = null
+      lastFailReason.value = null
+      clearFailureDisplay()
       if (res.perfect) {
         perfect.value = true
         perfectBonus.value = res.perfectBonus ?? 0
@@ -451,10 +557,13 @@ export const useGameStore = defineStore('game', () => {
       }
     } else if (res.reason === 'duplicate') {
       lastFeedback.value = 'duplicate'
+      setFailure(pending.word, 'duplicate', pending.cells)
     } else {
       lastFeedback.value = 'fail'
+      const reason = res.reason ?? 'fail'
       lastFailWord.value = pending.word
-      lastFailReason.value = res.reason ?? 'fail'
+      lastFailReason.value = reason
+      setFailure(pending.word, reason, pending.cells)
       if (res.reason === 'not_in_dict') {
         trackInvalidAttempt(pending.word, pending.cells)
       }
@@ -678,6 +787,9 @@ export const useGameStore = defineStore('game', () => {
         perfect.value = res.perfect
         perfectBonus.value = res.perfectBonus
         unfoundWords.value = res.unfoundWords
+        firstClear.value = res.firstClear
+        rewardCoins.value = res.rewardCoins
+        newUnlocked.value = res.newUnlocked
         foundWords.value = res.foundWords.map((f) => ({
           word: f.word,
           cells: [],
@@ -872,6 +984,15 @@ export const useGameStore = defineStore('game', () => {
     lastFailReason,
     appliedWords,
     isInvalidListed,
+    failureNotice,
+    failedCells,
+    startError,
+    startErrorRetryable,
+    rewardCoins,
+    firstClear,
+    newUnlocked,
+    setStartError,
+    clearStartError,
     loading,
     errorMsg,
     settlementError,

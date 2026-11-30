@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
-import { fetchChapters, type ChaptersResponse } from '../../api'
+import { fetchChapters, fetchEconomy, type ChaptersResponse } from '../../api'
 import { logout } from '../../utils/session'
 
 const data = ref<ChaptersResponse | null>(null)
 const loading = ref(true)
+const economy = ref<{ stamina: number; maxStamina: number; nextRecoverAt: string | null } | null>(null)
 
 async function load() {
   loading.value = true
@@ -18,10 +19,58 @@ async function load() {
   }
 }
 
-onShow(load)
+function loadEconomy() {
+  fetchEconomy()
+    .then((res) => {
+      economy.value = res
+    })
+    .catch((error: unknown) => {
+      console.warn('[Chapters] economy load failed', error)
+    })
+}
+
+onShow(() => {
+  void load()
+  loadEconomy()
+})
+
+function formatRecoverClock(iso: string | null): string {
+  if (!iso) return ''
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  const hh = date.getHours().toString().padStart(2, '0')
+  const mm = date.getMinutes().toString().padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+const staminaText = computed(() => {
+  const info = economy.value
+  if (!info) return ''
+  if (info.stamina >= info.maxStamina) return '每关消耗 1 · 当前已满'
+  const clock = formatRecoverClock(info.nextRecoverAt)
+  return clock
+    ? `每关消耗 1 · ${clock} 后恢复 1 点`
+    : '每关消耗 1 · 每小时恢复 1 点'
+})
 
 function onLevel(levelId: string, unlocked: boolean) {
-  if (!unlocked) return
+  if (!unlocked) {
+    uni.showToast({ title: '先完成上一关解锁', icon: 'none' })
+    return
+  }
+  const info = economy.value
+  if (info && info.stamina <= 0) {
+    const clock = formatRecoverClock(info.nextRecoverAt)
+    uni.showModal({
+      title: '体力不足',
+      content: clock
+        ? `体力每小时恢复 1 点，${clock} 后可恢复 1 点。`
+        : '体力每小时恢复 1 点，稍后再来。',
+      showCancel: false,
+      confirmText: '知道了',
+    })
+    return
+  }
   uni.navigateTo({ url: `/pages/Game/index?levelId=${levelId}` })
 }
 
@@ -42,6 +91,10 @@ function onLogout() {
         <text class="action" @tap="onPokedex">图鉴</text>
         <text class="action" @tap="onLogout">退出</text>
       </view>
+    </view>
+    <view v-if="economy" class="stamina-bar">
+      <text class="stamina-value">⚡ {{ economy.stamina }}/{{ economy.maxStamina }}</text>
+      <text class="stamina-text">{{ staminaText }}</text>
     </view>
 
     <view v-if="loading" class="loading">加载中...</view>
@@ -93,6 +146,15 @@ function onLogout() {
 .header-title { font-size: 36rpx; font-weight: bold; color: #3a2e2e; }
 .header-actions { display: flex; flex-direction: row; gap: 24rpx; }
 .action { font-size: 28rpx; color: #4a90d9; }
+.stamina-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16rpx;
+  padding: 0 32rpx 12rpx;
+}
+.stamina-value { font-size: 24rpx; color: #3a2e2e; font-weight: bold; }
+.stamina-text { font-size: 22rpx; color: #8a7a6a; }
 .loading { text-align: center; padding: 80rpx; color: #b0a090; }
 .chapter-list { flex: 1; padding: 0 32rpx 40rpx; box-sizing: border-box; width: 100%; }
 .chapter { margin-bottom: 32rpx; width: 100%; box-sizing: border-box; }

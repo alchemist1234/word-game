@@ -228,6 +228,16 @@ function goDaily() {
     <view v-if="store.perfect" class="perfect-badge">
       <text>完美通关 +{{ store.perfectBonus }}</text>
     </view>
+    <view v-if="store.levelMode && (store.firstClear || store.lastStars >= 1)" class="reward-card">
+      <view v-if="store.firstClear" class="reward-line">
+        <text class="reward-label">首通奖励</text>
+        <text class="reward-value">+{{ store.rewardCoins }} 🪙</text>
+      </view>
+      <text v-else class="reward-none">首通奖励已领取</text>
+      <view v-if="store.newUnlocked.length > 0" class="reward-unlock">
+        <text>新关卡已解锁：{{ store.newUnlocked.join('、') }}</text>
+      </view>
+    </view>
     <view class="stats">
       <text class="stat">找到 {{ store.foundWords.length }} 个词</text>
       <text class="stat">含 {{ idiomCount }} 个成语</text>
@@ -389,6 +399,41 @@ function goDaily() {
   font-size: 30rpx;
   font-weight: bold;
   color: #ffffff;
+}
+.reward-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+  padding: 20rpx 24rpx;
+  box-sizing: border-box;
+  background: #fff8e6;
+  border: 2rpx solid #e8c46a;
+  border-radius: 16rpx;
+}
+.reward-line {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 16rpx;
+}
+.reward-label {
+  font-size: 26rpx;
+  color: #8a6a20;
+}
+.reward-value {
+  font-size: 34rpx;
+  font-weight: bold;
+  color: #b8860b;
+}
+.reward-unlock {
+  font-size: 24rpx;
+  color: #4caf50;
+}
+.reward-none {
+  font-size: 24rpx;
+  color: #8a7a6a;
 }
 .stats {
   display: flex;

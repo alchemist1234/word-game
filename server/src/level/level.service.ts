@@ -261,6 +261,8 @@ export class LevelService {
     canNext: boolean
     nextLevelId: string | null
     newUnlocked: string[]
+    firstClear: boolean
+    rewardCoins: number
   }> {
     const session = await this.redis.hgetall(`match_session:${matchSessionId}`)
     if (!session?.levelId) {
@@ -278,6 +280,8 @@ export class LevelService {
     const goal = this.calcGoalValue(cfg.objective)
     const maxAchievable = this.calcMaxAchievable(cfg.objective, session)
     const stars = this.calcStars(actualValue, goal, maxAchievable)
+    let firstClear = false
+    let rewardCoins = 0
 
     if (stars >= 1) {
       await this.dataSource.transaction(async (manager) => {
@@ -291,11 +295,9 @@ export class LevelService {
         })
         await this.upsertProgress(manager, userId, cfg.id, stars, result.score)
         if (!previous?.completed) {
-          await this.economyService.addCoins(
-            userId,
-            stars * FIRST_CLEAR_COINS_PER_STAR,
-            manager,
-          )
+          firstClear = true
+          rewardCoins = stars * FIRST_CLEAR_COINS_PER_STAR
+          await this.economyService.addCoins(userId, rewardCoins, manager)
         }
       })
     }
@@ -327,7 +329,9 @@ export class LevelService {
       (l) => l.chapter === cfg.chapter && l.level === cfg.level + 1,
     )
     const nextLevelId = nextLevel ? nextLevel.id : null
-    const newUnlocked: string[] = canNext && nextLevelId ? [nextLevelId] : []
+    // 只有本次首次通关才把下一关视为“新解锁”；重打已通关关卡不重复提示。
+    const newUnlocked: string[] =
+      firstClear && nextLevelId ? [nextLevelId] : []
 
     return {
       score: result.score,
@@ -343,6 +347,8 @@ export class LevelService {
       canNext,
       nextLevelId,
       newUnlocked,
+      firstClear,
+      rewardCoins,
     }
   }
 

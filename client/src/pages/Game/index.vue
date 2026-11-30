@@ -4,7 +4,8 @@ import { onShow, onBackPress, onUnload } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
-import { foundCellSet, sortByRarity } from '../../core/rarity'
+import { foundCellSet } from '../../core/rarity'
+import { describeStartError } from '../../core/startError'
 import { playSuccess, playIdiom } from '../../utils/sound'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
 import { fetchItems, useItem, type ItemConfig, startDailyRequest, startChallengeRequest, fetchInventory, fetchEconomy, applyWord } from '../../api'
@@ -37,6 +38,23 @@ const showApplyEntry = computed(
     !store.matchMode &&
     !store.battle4pMode,
 )
+
+const FAIL_REASON_TEXT: Record<string, string> = {
+  duplicate: '已经找过',
+  not_in_dict: '暂未收录',
+  path_invalid: '路径不连续',
+  word_not_match: '字不匹配',
+  game_finished: '本局已结束',
+  game_expired: '本局已超时',
+  request_failed: '提交失败，请重试',
+}
+
+/** 失败词条文案：短暂显示，和红色失败路径一起出现。 */
+const failureText = computed(() => {
+  const notice = store.failureNotice
+  if (!notice) return ''
+  return `「${notice.word}」${FAIL_REASON_TEXT[notice.reason] ?? '不是有效词'}`
+})
 watch(
   () => store.lastFailWord,
   () => {
@@ -202,37 +220,79 @@ watch(
 )
 
 // 进入页面确保对局进行中（支持 闯关/每日/好友 参数）
-onShow(async () => {
+interface GamePageOptions {
+  levelId?: string
+  challengeId?: string
+  daily?: string
+}
+
+let pageDisposed = false
+
+function currentPageOptions(): GamePageOptions {
+  const pages = getCurrentPages()
+  const currentPage = pages[pages.length - 1] as
+    | { options?: GamePageOptions }
+    | undefined
+  return currentPage?.options ?? {}
+}
+
+async function startFromPage(): Promise<void> {
   // 结算中/对局进行中不重开；仅「结算失败」的 finished 保留页面重试入口。
   if (store.settling || store.phase === 'playing') return
   if (store.phase === 'finished' && store.settlementError) return
-  const pages = getCurrentPages()
-  const currentPage = pages[pages.length - 1] as
-    | { options?: { levelId?: string; challengeId?: string; daily?: string } }
-    | undefined
-  const opts = currentPage?.options
-  if (opts?.levelId) {
-    store.startLevel(opts.levelId)
-  } else if (opts?.challengeId) {
+  const opts = currentPageOptions()
+  if (opts.levelId) {
+    await store.startLevel(opts.levelId)
+    return
+  }
+  if (opts.challengeId) {
     // 刷新后 store 丢失，重新拉取同 challenge 网格（同网格，同日不重建）
+    store.clearStartError()
     try {
       const res = await startChallengeRequest(opts.challengeId)
-      store.startChallenge({ matchSessionId: res.matchSessionId, grid: res.grid, duration: res.duration, challengeId: opts.challengeId, challenger: res.challenger })
-    } catch {
-      store.startGame()
+      if (pageDisposed) return
+      store.startChallenge({
+        matchSessionId: res.matchSessionId,
+        grid: res.grid,
+        duration: res.duration,
+        challengeId: opts.challengeId,
+        challenger: res.challenger,
+      })
+    } catch (e) {
+      const info = describeStartError(e, '挑战加载失败，请重试')
+      store.setStartError(info.message, info.retryable)
     }
-  } else if (opts?.daily) {
+    return
+  }
+  if (opts.daily) {
     // 日常挑战：同日同一网格，刷新后重新 startDaily 获取同网格（后端 ensureToday 保证同网格）
+    store.clearStartError()
     try {
       const res = await startDailyRequest()
+      if (pageDisposed) return
       store.startDaily(res)
-    } catch {
-      store.startGame()
+    } catch (e) {
+      const info = describeStartError(e, '每日挑战加载失败，请重试')
+      store.setStartError(info.message, info.retryable)
     }
-  } else {
-    store.startGame()
+    return
   }
+  await store.startGame()
+}
+
+onShow(() => {
+  void startFromPage()
 })
+
+function onRetryStart() {
+  store.clearStartError()
+  void startFromPage()
+}
+
+function onBackHome() {
+  store.restart()
+  uni.reLaunch({ url: '/pages/Home/index' })
+}
 
 // 拦截返回：对局进行中弹窗确认，确认后结束对局并结算
 onBackPress(() => {
@@ -240,6 +300,8 @@ onBackPress(() => {
     uni.showToast({ title: '结算中，请稍候', icon: 'none' })
     return true
   }
+  // 网格还没加载完就返回：直接离开，避免对空会话发起结算
+  if (store.grid.length === 0) return false
   if (store.phase === 'playing') {
     uni.showModal({
       title: '结束当前对局',
@@ -259,7 +321,9 @@ onBackPress(() => {
 
 // 页面销毁：清理对局（未结算时重置，防止再次进入残留旧对局）
 onUnload(() => {
+  pageDisposed = true
   store.abandon()
+  store.clearStartError()
 })
 
 // 结束 -> 跳结算页
@@ -295,7 +359,7 @@ const foundCells = computed(() => foundCellSet(store.foundWords))
 
 const grid = computed(() => store.grid)
 
-const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
+const sortedFoundWords = computed(() => [...store.foundWords].reverse())
 
 // 倒计时 mm:ss
 const timeText = computed(() => {
@@ -357,6 +421,15 @@ watch(
     floatVisible.value = true
     if (store.lastFoundRarity === 'idiom') playIdiom()
     else playSuccess()
+    if (typeof uni.vibrateShort === 'function') {
+      try {
+        void Promise.resolve(uni.vibrateShort({ type: 'light' })).catch(
+          () => undefined,
+        )
+      } catch {
+        // 不支持的平台忽略
+      }
+    }
     if (floatTimer) clearTimeout(floatTimer)
     floatTimer = setTimeout(() => {
       floatVisible.value = false
@@ -364,108 +437,148 @@ watch(
     }, 800)
   },
 )
+
+// 失败提示优先于飘字，避免“+分”和“已找过”同时出现
+watch(
+  () => store.failureNotice,
+  (notice) => {
+    if (notice) floatVisible.value = false
+  },
+)
 </script>
 
 <template>
-  <view class="game" :class="{ 'game-fail': failFlash }">
-    <view v-if="store.errorMsg" class="error-banner">
-      <text>{{ store.errorMsg }}</text>
-    </view>
-    <view v-if="store.settlementError" class="settle-error">
-      <text>{{ store.settlementError }}</text>
-      <view class="settle-retry" @tap="onRetrySettlement">{{ store.settling ? '结算中…' : '重试结算' }}</view>
-    </view>
-    <view v-if="store.dailyMode" class="mode-banner daily-banner">
-      <text>每日挑战 · {{ store.dailyDate }}</text>
-    </view>
-    <view v-if="store.challengeMode && store.challengeChallenger" class="mode-banner challenge-banner">
-      <text>挑战 {{ store.challengeChallenger.nickname }} 的 {{ store.challengeChallenger.score }} 分</text>
-    </view>
-    <view class="topbar">
-      <text class="timer" :class="{ 'timer-low': isLowTime }">{{ timeText }}</text>
-      <text v-if="store.isBossLevel" class="boss-label">Boss</text>
-      <text class="score">{{ store.score }}<text class="score-unit">分</text></text>
-    </view>
-    <view v-if="economyInfo" class="economy-mini">
-      <text class="eco-mini">🪙 {{ economyInfo.coins }}</text>
-      <text class="eco-mini">💎 {{ economyInfo.diamonds }}</text>
-    </view>
-    <view v-if="objectiveText" class="objective-banner">
-      <text class="objective-text">{{ objectiveText }}</text>
-    </view>
-
-    <view v-if="store.levelMode" class="item-bar">
-      <view
-        v-for="it in levelItems"
-        :key="it.id"
-        class="item-btn"
-        :class="{ 'item-btn-disabled': isItemDisabled(it) }"
-        @tap="onUseItem(it.id)"
-      >
-        <text class="item-name">{{ it.name }}</text>
-        <text v-if="itemQty(it) > 0" class="item-badge">{{ itemQty(it) }}</text>
-      </view>
-      <text v-if="freezeLeft > 0" class="freeze-hint">冻结 {{ freezeLeft }}s</text>
-    </view>
-
-    <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
-      <text v-if="store.combo > 0" class="combo-text">
-        连击 ×{{ store.combo }}<text class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
-      </text>
-      <view class="combo-track">
-        <view class="combo-fill" :style="{ width: comboBarWidth }" />
-      </view>
-    </view>
-
-    <view class="current-word">
-      <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
-      <text v-else class="word-placeholder">滑动连接相邻汉字</text>
-    </view>
-
-    <view class="apply-slot">
-      <view v-if="showApplyEntry && store.lastFailWord" class="apply-entry">
-        <text class="apply-text">“{{ store.lastFailWord }}”暂未收录</text>
-        <view
-          v-if="!store.hasWordApplied(store.lastFailWord)"
-          class="apply-btn"
-          @tap="onApplyWord"
-        >
-          <text class="apply-btn-text">{{ applying ? '提交中...' : '申请收录' }}</text>
+  <view class="game">
+    <!-- 开局失败：整页错误态，不渲染计时、道具和空棋盘 -->
+    <view v-if="store.startError" class="load-state">
+      <text class="load-title">无法开始对局</text>
+      <text class="load-message">{{ store.startError }}</text>
+      <view class="load-actions">
+        <view v-if="store.startErrorRetryable" class="load-btn load-btn-primary" @tap="onRetryStart">
+          重试
         </view>
-        <text v-else class="apply-done">{{ applyHint || '已申请' }}</text>
+        <view class="load-btn" @tap="onBackHome">返回大厅</view>
       </view>
     </view>
 
-    <GridBoard
-      v-if="grid.length > 0"
-      :grid="grid"
-      :selected-cells="store.selectedCells"
-      :found-cells="foundCells"
-      :hint-cell="hintCell"
-      @select="onSelect"
-      @retreat="onRetreat"
-      @submit="onSubmit"
-      @clear="onClear"
-    />
-
-    <view class="found-words">
-      <text v-if="sortedFoundWords.length === 0" class="found-hint">
-        已找到的词显示在这里
-      </text>
-      <text
-        v-for="fw in sortedFoundWords"
-        :key="fw.word"
-        class="word-tag"
-        :class="'tag-' + fw.rarity"
-      >{{ fw.word }}</text>
+    <!-- 网格加载中：不展示会误导玩家的计时/分数/道具 -->
+    <view v-else-if="store.grid.length === 0" class="load-state">
+      <text class="load-title">正在准备网格…</text>
+      <text class="load-message">马上开始</text>
     </view>
 
-    <view class="float-score" :class="[floatColorClass, { 'float-show': floatVisible }]">
-      <template v-if="store.lastFloatScore !== null">
-        <text>+{{ store.lastFloatScore }}</text>
-        <text v-if="store.comboBonus > 0" class="float-mult">+{{ store.comboBonus }}</text>
-      </template>
-    </view>
+    <template v-else>
+      <view v-if="store.errorMsg" class="error-banner">
+        <text>{{ store.errorMsg }}</text>
+      </view>
+      <view v-if="store.settlementError" class="settle-error">
+        <text>{{ store.settlementError }}</text>
+        <view class="settle-retry" @tap="onRetrySettlement">{{ store.settling ? '结算中…' : '重试结算' }}</view>
+      </view>
+      <view v-if="store.dailyMode" class="mode-banner daily-banner">
+        <text>每日挑战 · {{ store.dailyDate }}</text>
+      </view>
+      <view v-if="store.challengeMode && store.challengeChallenger" class="mode-banner challenge-banner">
+        <text>挑战 {{ store.challengeChallenger.nickname }} 的 {{ store.challengeChallenger.score }} 分</text>
+      </view>
+
+      <view class="topbar">
+        <view class="topbar-left">
+          <text class="timer" :class="{ 'timer-low': isLowTime }">{{ timeText }}</text>
+          <text v-if="store.isBossLevel" class="boss-label">Boss</text>
+        </view>
+        <view class="topbar-right">
+          <text v-if="economyInfo" class="eco-mini">🪙 {{ economyInfo.coins }}</text>
+          <text v-if="economyInfo" class="eco-mini">💎 {{ economyInfo.diamonds }}</text>
+          <text class="score">{{ store.score }}<text class="score-unit">分</text></text>
+        </view>
+      </view>
+
+      <view v-if="objectiveText" class="objective-banner">
+        <text class="objective-text">{{ objectiveText }}</text>
+      </view>
+
+      <view v-if="store.levelMode" class="item-bar">
+        <view
+          v-for="it in levelItems"
+          :key="it.id"
+          class="item-btn"
+          :class="{ 'item-btn-disabled': isItemDisabled(it) }"
+          @tap="onUseItem(it.id)"
+        >
+          <text class="item-name">{{ it.name }}</text>
+          <text v-if="itemQty(it) > 0" class="item-badge">{{ itemQty(it) }}</text>
+        </view>
+        <text v-if="freezeLeft > 0" class="freeze-hint">冻结 {{ freezeLeft }}s</text>
+      </view>
+
+      <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
+        <text v-if="store.combo > 0" class="combo-text">
+          连击 ×{{ store.combo }}<text class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
+        </text>
+        <view class="combo-track">
+          <view class="combo-fill" :style="{ width: comboBarWidth }" />
+        </view>
+      </view>
+
+      <view class="word-area">
+        <view class="current-word">
+          <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
+          <text v-else-if="failureText" class="word-text word-error">{{ failureText }}</text>
+          <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
+        </view>
+        <view class="float-score" :class="[floatColorClass, { 'float-show': floatVisible }]">
+          <template v-if="store.lastFloatScore !== null">
+            <text>+{{ store.lastFloatScore }}</text>
+            <text v-if="store.comboBonus > 0" class="float-mult">+{{ store.comboBonus }}</text>
+          </template>
+        </view>
+      </view>
+
+      <view v-if="showApplyEntry && store.lastFailWord" class="apply-slot">
+        <view class="apply-entry">
+          <text class="apply-text">“{{ store.lastFailWord }}”暂未收录</text>
+          <view
+            v-if="!store.hasWordApplied(store.lastFailWord)"
+            class="apply-btn"
+            @tap="onApplyWord"
+          >
+            <text class="apply-btn-text">{{ applying ? '提交中...' : '申请收录' }}</text>
+          </view>
+          <text v-else class="apply-done">{{ applyHint || '已申请' }}</text>
+        </view>
+      </view>
+
+      <view class="board-area" :class="{ 'board-fail': failFlash }">
+        <GridBoard
+          v-if="grid.length > 0"
+          :grid="grid"
+          :selected-cells="store.selectedCells"
+          :found-cells="foundCells"
+          :failed-cells="store.failedCells"
+          :hint-cell="hintCell"
+          @select="onSelect"
+          @retreat="onRetreat"
+          @submit="onSubmit"
+          @clear="onClear"
+        />
+      </view>
+
+      <view class="found-words">
+        <text v-if="sortedFoundWords.length === 0" class="found-hint">
+          已找到的词显示在这里
+        </text>
+        <template v-else>
+          <text class="found-count">已找 {{ store.foundWords.length }}</text>
+          <text
+            v-for="fw in sortedFoundWords"
+            :key="fw.word"
+            class="word-tag"
+            :class="'tag-' + fw.rarity"
+          >{{ fw.word }}<text class="word-tag-score">+{{ fw.score }}</text></text>
+        </template>
+      </view>
+    </template>
   </view>
 </template>
 
@@ -474,13 +587,56 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 40rpx 0;
-  min-height: 100vh;
+  box-sizing: border-box;
+  padding: 16rpx 0 calc(12rpx + env(safe-area-inset-bottom));
+  min-height: calc(100vh - var(--window-top, 0px));
   background: #f5f0e8;
-  transition: background 0.15s;
 }
-.game-fail {
-  background: #f8d8d8;
+.load-state {
+  flex: 1;
+  width: 100%;
+  min-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  padding: 0 48rpx;
+  box-sizing: border-box;
+}
+.load-title {
+  font-size: 36rpx;
+  font-weight: bold;
+  color: #3a2e2e;
+}
+.load-message {
+  font-size: 26rpx;
+  line-height: 1.6;
+  color: #8a7a6a;
+  text-align: center;
+}
+.load-actions {
+  display: flex;
+  flex-direction: row;
+  gap: 20rpx;
+  margin-top: 20rpx;
+}
+.load-btn {
+  min-width: 180rpx;
+  padding: 16rpx 32rpx;
+  border-radius: 40rpx;
+  background: #ffffff;
+  border: 2rpx solid #d4c8b8;
+  color: #3a2e2e;
+  font-size: 28rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+.load-btn-primary {
+  background: #4a90d9;
+  border-color: #4a90d9;
+  color: #ffffff;
+  font-weight: bold;
 }
 .settle-error {
   width: 680rpx;
@@ -533,7 +689,21 @@ watch(
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 24rpx;
+  margin-bottom: 16rpx;
+}
+.topbar-left {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8rpx;
+  flex: none;
+}
+.topbar-right {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8rpx;
+  flex: none;
 }
 .timer {
   font-size: 48rpx;
@@ -562,21 +732,14 @@ watch(
   color: #8a7a6a;
   margin-left: 8rpx;
 }
-.economy-mini {
-  width: 620rpx;
-  display: flex;
-  flex-direction: row;
-  justify-content: flex-end;
-  gap: 16rpx;
-  margin-bottom: 12rpx;
-}
 .eco-mini {
-  font-size: 24rpx;
+  font-size: 22rpx;
   color: #3a2e2e;
   background: #fff;
   border: 1rpx solid #d4c8b8;
-  border-radius: 20rpx;
-  padding: 4rpx 14rpx;
+  border-radius: 16rpx;
+  padding: 2rpx 10rpx;
+  line-height: 1.5;
 }
 .objective-banner {
   width: 620rpx;
@@ -626,12 +789,17 @@ watch(
   transition: width 0.1s linear;
 }
 .current-word {
-  width: 620rpx;
-  height: 80rpx;
+  width: 100%;
+  height: 100%;
   display: flex;
   align-items: center;
   justify-content: center;
-  margin-bottom: 32rpx;
+}
+.word-area {
+  width: 620rpx;
+  height: 80rpx;
+  position: relative;
+  margin-bottom: 16rpx;
 }
 .word-text {
   font-size: 44rpx;
@@ -639,13 +807,18 @@ watch(
   color: #3a2e2e;
   letter-spacing: 8rpx;
 }
+.word-error {
+  font-size: 30rpx;
+  letter-spacing: 2rpx;
+  color: #d94a4a;
+}
 .word-placeholder {
   font-size: 28rpx;
   color: #b0a090;
 }
 .apply-slot {
   width: 620rpx;
-  height: 56rpx;
+  min-height: 56rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -681,13 +854,15 @@ watch(
   font-weight: bold;
 }
 .float-score {
-  position: fixed;
-  top: 280rpx;
-  font-size: 72rpx;
+  position: absolute;
+  left: 50%;
+  top: 0;
+  z-index: 5;
+  font-size: 64rpx;
   font-weight: bold;
   color: #4caf50;
   opacity: 0;
-  transform: translateY(20rpx);
+  transform: translate(-50%, 12rpx);
   transition: opacity 0.2s, transform 0.2s;
   pointer-events: none;
 }
@@ -709,16 +884,44 @@ watch(
 }
 .float-show {
   opacity: 1;
-  transform: translateY(0);
+  transform: translate(-50%, 0);
 }
 .found-words {
   width: 620rpx;
-  max-height: 150rpx;
-  margin-top: 16rpx;
+  height: 52rpx;
+  margin-top: 10rpx;
   display: flex;
-  flex-wrap: wrap;
-  align-content: flex-start;
-  overflow-y: auto;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  white-space: nowrap;
+}
+.found-words::-webkit-scrollbar {
+  display: none;
+}
+.found-count {
+  flex: none;
+  margin-right: 8rpx;
+  font-size: 22rpx;
+  color: #8a7a6a;
+}
+.board-area {
+  width: 620rpx;
+  height: 620rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12rpx;
+}
+.board-fail {
+  animation: board-fail 0.35s ease-out;
+}
+@keyframes board-fail {
+  0% { box-shadow: 0 0 0 0 rgba(217, 74, 74, 0.5); }
+  100% { box-shadow: 0 0 0 12rpx rgba(217, 74, 74, 0); }
 }
 .item-bar { width: 620rpx; display: flex; flex-direction: row; flex-wrap: wrap; gap: 12rpx; margin-bottom: 16rpx; align-items: center; }
 .item-btn { position: relative; padding: 10rpx 16rpx; background: #fff; border: 1rpx solid #d4c8b8; border-radius: 8rpx; }
@@ -731,16 +934,24 @@ watch(
 .found-hint {
   font-size: 22rpx;
   color: #b0a090;
-  padding: 8rpx 0;
+  padding: 0;
+  flex: none;
 }
 .word-tag {
-  font-size: 22rpx;
-  line-height: 1.2;
-  padding: 4rpx 12rpx;
-  margin: 4rpx;
+  flex: none;
+  display: inline-block;
+  font-size: 24rpx;
+  line-height: 1.4;
+  padding: 4rpx 10rpx;
+  margin: 0 6rpx 0 0;
   border: 1rpx solid;
   border-radius: 8rpx;
   background: #ffffff;
+}
+.word-tag-score {
+  font-size: 20rpx;
+  color: #8a7a6a;
+  margin-left: 4rpx;
 }
 .tag-idiom {
   color: #b8860b;

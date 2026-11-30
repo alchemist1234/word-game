@@ -173,6 +173,10 @@ export interface LevelSubmitResponse extends EndGameResponse {
   canNext: boolean
   nextLevelId: string | null
   newUnlocked: string[]
+  /** 本次是否为该关首次通关（只有首次通关发金币） */
+  firstClear: boolean
+  /** 本次首次通关获得的 coins；非首通为 0 */
+  rewardCoins: number
 }
 export interface ChaptersResponse {
   chapters: Array<{

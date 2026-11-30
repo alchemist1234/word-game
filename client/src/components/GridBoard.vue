@@ -21,6 +21,8 @@ interface Props {
   selectedCells: CellPos[]
   /** 已找到词的格子 "row,col" 集合，轻微高亮 */
   foundCells: Set<string>
+  /** 失败路径（短暂保留，红色提示） */
+  failedCells?: CellPos[]
   /** 提示高亮格（方案B：2s 脉冲） */
   hintCell?: CellPos | null
 }
@@ -285,6 +287,9 @@ function isHint(row: number, col: number): boolean {
   const h = props.hintCell
   return !!h && h.row === row && h.col === col
 }
+function isFailed(row: number, col: number): boolean {
+  return (props.failedCells ?? []).some((c) => c.row === row && c.col === col)
+}
 
 // 连线段（每对相邻选中格一条线）
 interface LineSeg {
@@ -293,15 +298,15 @@ interface LineSeg {
   width: number
   angle: number
 }
-const lines = computed<LineSeg[]>(() => {
+function computeLines(cells: CellPos[]): LineSeg[] {
   const useLive = liveBoardRect.width > 0
   const csW = (useLive ? liveBoardRect.width : boardRect.value.width) / size.value
   const csH = (useLive ? liveBoardRect.height : boardRect.value.height) / size.value
-  if (csW <= 0 || csH <= 0 || props.selectedCells.length < 2) return []
+  if (csW <= 0 || csH <= 0 || cells.length < 2) return []
   const result: LineSeg[] = []
-  for (let i = 1; i < props.selectedCells.length; i++) {
-    const a = props.selectedCells[i - 1]
-    const b = props.selectedCells[i]
+  for (let i = 1; i < cells.length; i++) {
+    const a = cells[i - 1]
+    const b = cells[i]
     const ax = a.col * csW + csW / 2
     const ay = a.row * csH + csH / 2
     const bx = b.col * csW + csW / 2
@@ -313,7 +318,11 @@ const lines = computed<LineSeg[]>(() => {
     result.push({ left: ax, top: ay, width: len, angle })
   }
   return result
-})
+}
+const lines = computed<LineSeg[]>(() => computeLines(props.selectedCells))
+const failedLines = computed<LineSeg[]>(() =>
+  computeLines(props.failedCells ?? []),
+)
 </script>
 
 <template>
@@ -335,6 +344,7 @@ const lines = computed<LineSeg[]>(() => {
           'cell-selected': isSelected(ri, ci),
           'cell-found': isFound(ri, ci) && !isSelected(ri, ci),
           'cell-hint': isHint(ri, ci) && !isSelected(ri, ci),
+          'cell-failed': isFailed(ri, ci) && !isSelected(ri, ci),
         }"
       >
         <text class="char">{{ ch }}</text>
@@ -344,6 +354,17 @@ const lines = computed<LineSeg[]>(() => {
       </view>
     </view>
     <view class="lines-overlay">
+      <view
+        v-for="(ln, i) in failedLines"
+        :key="'f' + i"
+        class="line line-failed"
+        :style="{
+          left: ln.left + 'px',
+          top: ln.top + 'px',
+          width: ln.width + 'px',
+          transform: 'rotate(' + ln.angle + 'deg)',
+        }"
+      />
       <view
         v-for="(ln, i) in lines"
         :key="i"
@@ -395,6 +416,13 @@ const lines = computed<LineSeg[]>(() => {
 .cell-found {
   background: #e8f0e8;
 }
+.cell-failed {
+  background: #ffe8e8;
+  border-color: #d94a4a;
+}
+.cell-failed .char {
+  color: #b71c1c;
+}
 .char {
   font-size: 52rpx;
   font-weight: bold;
@@ -425,6 +453,10 @@ const lines = computed<LineSeg[]>(() => {
   background: rgba(74, 144, 217, 0.55);
   transform-origin: 0 50%;
   border-radius: 4rpx;
+}
+.line-failed {
+  height: 10rpx;
+  background: rgba(217, 74, 74, 0.6);
 }
 .cell-hint {
   background: #fff4b0 !important;
