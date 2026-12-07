@@ -180,6 +180,8 @@ export interface LevelSubmitResponse extends EndGameResponse {
   firstClear: boolean
   /** 本次首次通关获得的 coins；非首通为 0 */
   rewardCoins: number
+  /** 本次 3★ 返还的体力（0/1） */
+  staminaRefunded?: number
 }
 export interface ChaptersResponse {
   chapters: Array<{

@@ -267,6 +267,9 @@ function goDaily() {
         <text class="reward-value">+{{ store.rewardCoins }} 🪙</text>
       </view>
       <text v-else class="reward-none">首通奖励已领取</text>
+      <text v-if="store.staminaRefunded > 0" class="reward-refund">
+        3★ 通关返还 {{ store.staminaRefunded }} 点体力
+      </text>
       <view v-if="store.newUnlocked.length > 0" class="reward-unlock">
         <text>新关卡已解锁：{{ store.newUnlocked.join('、') }}</text>
       </view>
@@ -475,6 +478,11 @@ function goDaily() {
 .reward-unlock {
   font-size: 24rpx;
   color: #4caf50;
+}
+.reward-refund {
+  font-size: 24rpx;
+  color: #4caf50;
+  font-weight: bold;
 }
 .reward-none {
   font-size: 24rpx;

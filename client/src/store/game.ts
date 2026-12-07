@@ -67,6 +67,7 @@ export const useGameStore = defineStore('game', () => {
   const startErrorRetryable = ref(true)
   // 闯关结算奖励（P0-4）
   const rewardCoins = ref(0)
+  const staminaRefunded = ref(0)
   const firstClear = ref(false)
   const newUnlocked = ref<string[]>([])
 
@@ -318,6 +319,7 @@ export const useGameStore = defineStore('game', () => {
     startError.value = null
     startErrorRetryable.value = true
     rewardCoins.value = 0
+    staminaRefunded.value = 0
     firstClear.value = false
     newUnlocked.value = []
   }
@@ -816,6 +818,7 @@ export const useGameStore = defineStore('game', () => {
         unfoundWords.value = res.unfoundWords
         firstClear.value = res.firstClear
         rewardCoins.value = res.rewardCoins
+        staminaRefunded.value = res.staminaRefunded ?? 0
         newUnlocked.value = res.newUnlocked
         foundWords.value = res.foundWords.map((f) => ({
           word: f.word,
@@ -1014,6 +1017,7 @@ export const useGameStore = defineStore('game', () => {
     startError,
     startErrorRetryable,
     rewardCoins,
+    staminaRefunded,
     firstClear,
     newUnlocked,
     setStartError,

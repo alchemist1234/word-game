@@ -23,6 +23,7 @@ import { ConfigRuntimeService } from '../config/config-runtime.service'
 import {
   buildGridOptions,
   computeCapacity,
+  staminaRefundForStars,
 } from './level-rules'
 import type { LevelConfig } from './level-types'
 import {
@@ -33,6 +34,8 @@ import {
 } from './star-thresholds'
 
 const DEFAULT_LEVELS = levelsConfig as LevelConfig[]
+/** 体力返还去重键 TTL：覆盖结算缓存与会话重试窗口。 */
+const STAMINA_REFUND_TTL_SECONDS = 3600
 const FIRST_CLEAR_COINS_PER_STAR = 20
 const MERCY_FAILURE_THRESHOLD = 3
 const MERCY_FAILURE_TTL_SECONDS = 7 * 24 * 3600
@@ -295,6 +298,8 @@ export class LevelService {
     newUnlocked: string[]
     firstClear: boolean
     rewardCoins: number
+    /** 本次 3★ 返还的体力（0/1） */
+    staminaRefunded: number
   }> {
     const session = await this.redis.hgetall(`match_session:${matchSessionId}`)
     if (!session?.levelId) {
@@ -333,6 +338,11 @@ export class LevelService {
         }
       })
     }
+    const staminaRefunded = await this.refundStaminaOnce(
+      userId,
+      matchSessionId,
+      stars,
+    )
     // 成就钩子（8b）
     try {
       if (stars >= 1) {
@@ -378,6 +388,40 @@ export class LevelService {
       newUnlocked,
       firstClear,
       rewardCoins,
+      staminaRefunded,
+    }
+  }
+
+  /** 3★ 返还 1 点体力；同一 matchSessionId 只返还一次，避免重试重复加体力。 */
+  private async refundStaminaOnce(
+    userId: number,
+    matchSessionId: string,
+    stars: number,
+  ): Promise<number> {
+    const amount = staminaRefundForStars(stars)
+    if (amount <= 0) return 0
+    const key = `level:stamina-refund:${matchSessionId}`
+    try {
+      const granted = await this.redis.set(
+        key,
+        '1',
+        'EX',
+        STAMINA_REFUND_TTL_SECONDS,
+        'NX',
+      )
+      if (granted !== 'OK') return 0
+      try {
+        await this.economyService.addStamina(userId, amount)
+        return amount
+      } catch (error) {
+        await this.redis.del(key)
+        throw error
+      }
+    } catch (error) {
+      this.logger.warn(
+        `level stamina refund failed for ${userId}/${matchSessionId}: ${(error as Error).message}`,
+      )
+      return 0
     }
   }
 

@@ -66,3 +66,8 @@ export function computeCapacity(
   }
 }
 
+
+/** 3★ 通关返还 1 点体力，其余星级不返还。 */
+export function staminaRefundForStars(stars: number): number {
+  return stars === 3 ? 1 : 0
+}

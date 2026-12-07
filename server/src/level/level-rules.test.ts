@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals'
-import { buildGridOptions, computeCapacity } from './level-rules'
+import { buildGridOptions, computeCapacity, staminaRefundForStars } from './level-rules'
 import type { LevelConfig } from './level-types'
 import type { DictWord } from '../grid-gen/types'
 
@@ -60,6 +60,13 @@ describe('level rules', () => {
       }),
     )
     expect(count.minWords).toBe(5)
+  })
+
+  it('只有 3★ 通关返还体力', () => {
+    expect(staminaRefundForStars(3)).toBe(1)
+    expect(staminaRefundForStars(2)).toBe(0)
+    expect(staminaRefundForStars(1)).toBe(0)
+    expect(staminaRefundForStars(0)).toBe(0)
   })
 
   it('按目标类型计算棋盘可达上限', () => {
