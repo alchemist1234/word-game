@@ -19,11 +19,14 @@ import type { CellPos, Rarity } from '../grid-gen/types'
 import { REDIS_TOKEN } from '../common/redis.module'
 import { GridPoolEntity } from '../grid-pool/grid-pool.entity'
 import { AchievementService } from '../achievement/achievement.service'
+import { SUBMIT_THROTTLE_MS } from './guess-guard'
 import { GameSettlementEntity } from './game-settlement.entity'
 import { OutboxService } from '../outbox/outbox.service'
 import {
   SUBMIT_WORD_SCRIPT,
   ASSERT_END_LOCK_SCRIPT,
+  CHECK_SUBMIT_GATE_SCRIPT,
+  RECORD_INVALID_GUESS_SCRIPT,
   COMMIT_SETTLEMENT_SCRIPT,
   FINALIZE_CACHED_SETTLEMENT_SCRIPT,
   UPDATE_LEADERBOARD_SCRIPT,
@@ -48,6 +51,8 @@ export interface GameEndResult {
 export interface SubmitWordResult {
   valid: boolean
   reason?: string
+  /** 服务端要求等待的毫秒数（冷却/提交节流） */
+  retryAfterMs?: number
   score?: number
   rarity?: string
   totalScore?: number
@@ -132,6 +137,9 @@ export class GameService {
       potentialWords: JSON.stringify(raw.potentialWords),
       potentialWordsWithRarity: JSON.stringify(potentialWithRarity),
       score: '0',
+      invalidStreak: '0',
+      cooldownUntil: '0',
+      lastInvalidAt: '0',
       userId: userId.toString(),
       duration: duration.toString(),
       isPerfect: '0',
@@ -201,6 +209,32 @@ export class GameService {
     }
     this.assertSessionOwner(session, userId)
 
+    const now = Date.now()
+    let gateValues: unknown[] = []
+    try {
+      const gate = await this.redis.eval(
+        CHECK_SUBMIT_GATE_SCRIPT,
+        1,
+        sessionKey,
+        now.toString(),
+      )
+      gateValues = Array.isArray(gate) ? gate : []
+    } catch (error) {
+      // 反作弊守卫异常不应阻断正常提词，和 recordInvalidGuess 一样 fail-open。
+      this.logger.warn(`submit gate check failed: ${(error as Error).message}`)
+    }
+    const gateStatus = String(gateValues[0] ?? '')
+    if (gateStatus === 'missing') {
+      throw new NotFoundException('对局会话不存在或已过期')
+    }
+    if (gateStatus === 'cooldown') {
+      return {
+        valid: false,
+        reason: 'cooldown',
+        retryAfterMs: Math.max(0, Number(gateValues[1] ?? 0)),
+      }
+    }
+
     let grid: string[][]
     try {
       const parsed: unknown = JSON.parse(session.grid)
@@ -225,14 +259,14 @@ export class GameService {
 
     const gridChars = cells.map((c) => grid[c.row][c.col]).join('')
     if (gridChars !== word) {
-      return { valid: false, reason: 'word_not_match' }
+      return this.buildInvalidResult(sessionKey, 'word_not_match')
     }
 
     // 潜在词池判定（会话快照，不查 PG）
     const potentialMap = this.buildPotentialMap(session)
     const entry = potentialMap.get(word)
     if (!entry) {
-      return { valid: false, reason: 'not_in_dict' }
+      return this.buildInvalidResult(sessionKey, 'not_in_dict')
     }
 
     const deadlineAt = this.getDeadlineAt(session)
@@ -287,6 +321,47 @@ export class GameService {
       perfectBonus,
       remainingSec,
       matchId: matchId || undefined,
+    }
+  }
+
+  /** 记录无效猜词并生成统一的失败响应；脚本异常时 fail-open。 */
+  private async buildInvalidResult(
+    sessionKey: string,
+    reason: 'word_not_match' | 'not_in_dict',
+  ): Promise<SubmitWordResult> {
+    try {
+      const raw = await this.redis.eval(
+        RECORD_INVALID_GUESS_SCRIPT,
+        1,
+        sessionKey,
+        Date.now().toString(),
+        SUBMIT_THROTTLE_MS.toString(),
+        SESSION_TTL.toString(),
+      )
+      const values = Array.isArray(raw) ? raw : []
+      const status = String(values[0] ?? '')
+      if (status === 'missing') {
+        throw new NotFoundException('对局会话不存在或已过期')
+      }
+      if (status === 'too_fast') {
+        return {
+          valid: false,
+          reason: 'too_fast',
+          retryAfterMs: Math.max(0, Number(values[1] ?? 0)),
+        }
+      }
+      const cooldownMs = Math.max(0, Number(values[2] ?? 0))
+      return {
+        valid: false,
+        reason,
+        ...(cooldownMs > 0 ? { retryAfterMs: cooldownMs } : {}),
+      }
+    } catch (error) {
+      if (error instanceof NotFoundException) throw error
+      this.logger.warn(
+        `invalid guess record failed: ${(error as Error).message}`,
+      )
+      return { valid: false, reason }
     }
   }
 

@@ -30,7 +30,9 @@ let startSequence = 0
 let failureTimer: ReturnType<typeof setTimeout> | null = null
 /** 正确提词绿色路径的自动消失计时 */
 let successTimer: ReturnType<typeof setTimeout> | null = null
+let cooldownTimer: ReturnType<typeof setInterval> | null = null
 const SUCCESS_HIGHLIGHT_MS = 800
+const COOLDOWN_TICK_MS = 100
 
 interface PendingWord {
   requestId: string
@@ -49,6 +51,9 @@ export const useGameStore = defineStore('game', () => {
   const score = ref(0)
   const timeLeft = ref(GAME_DURATION)
   const lastFeedback = ref<'success' | 'fail' | 'duplicate' | null>(null)
+  /** 服务端要求等待的剩余毫秒数（连续猜错冷却/提交节流） */
+  const cooldownLeft = ref(0)
+  const cooldownLabel = ref('冷却')
   const lastFloatScore = ref<number | null>(null)
   const lastFoundRarity = ref<string | null>(null)
   // 迭代9-1：本局未收录词（not_in_dict 去重记录，供结算页申请收录）
@@ -100,6 +105,29 @@ export const useGameStore = defineStore('game', () => {
       successTimer = null
     }
     successCells.value = []
+  }
+
+  function clearCooldown() {
+    if (cooldownTimer) {
+      clearInterval(cooldownTimer)
+      cooldownTimer = null
+    }
+    cooldownLeft.value = 0
+    cooldownLabel.value = '冷却'
+  }
+
+  function setCooldown(ms: number, label = '冷却') {
+    if (!Number.isFinite(ms) || ms <= 0) return
+    selectedCells.value = []
+    cooldownLabel.value = label
+    const deadline = Date.now() + Math.ceil(ms)
+    const update = (): void => {
+      cooldownLeft.value = Math.max(0, deadline - Date.now())
+      if (cooldownLeft.value <= 0) clearCooldown()
+    }
+    update()
+    if (cooldownTimer) clearInterval(cooldownTimer)
+    cooldownTimer = setInterval(update, COOLDOWN_TICK_MS)
   }
 
   /**
@@ -297,6 +325,7 @@ export const useGameStore = defineStore('game', () => {
     lastFloatScore.value = null
     lastFoundRarity.value = null
     clearSuccessHighlight()
+    clearCooldown()
     errorMsg.value = null
     settlementError.value = null
     settling.value = false
@@ -470,7 +499,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function selectCell(cell: CellPos) {
-    if (phase.value !== 'playing' || settling.value) return
+    if (phase.value !== 'playing' || settling.value || cooldownLeft.value > 0) return
     // 新一次划词立即收起上一次的红色失败路径
     clearFailureDisplay()
     // 词库只收录 2-6 字词：满 6 字后忽略后续格子，划词不会长到提交非法数据
@@ -509,6 +538,7 @@ export const useGameStore = defineStore('game', () => {
   /** WebSocket 提词：优先 WS，WS 未连接/超时回退 HTTP，保证每日/好友等同体验 */
   async function submitSelection() {
     if (phase.value !== 'playing' || settling.value) return
+    if (cooldownLeft.value > 0) return
     const cells = [...selectedCells.value]
     const word = currentWord.value
     selectedCells.value = []
@@ -566,6 +596,7 @@ export const useGameStore = defineStore('game', () => {
 
   function processWordResponse(res: SubmitWordResponse, pending: PendingWord) {
     if (res.valid && res.score !== undefined) {
+      clearCooldown()
       foundWords.value.push({
         word: pending.word,
         cells: pending.cells,
@@ -598,6 +629,12 @@ export const useGameStore = defineStore('game', () => {
       const reason = res.reason ?? 'fail'
       lastFailWord.value = pending.word
       lastFailReason.value = reason
+      if ((res.retryAfterMs ?? 0) > 0) {
+        setCooldown(
+          res.retryAfterMs as number,
+          reason === 'too_fast' ? '过快' : '冷却',
+        )
+      }
       setFailure(pending.word, reason, pending.cells)
       if (res.reason === 'not_in_dict') {
         trackInvalidAttempt(pending.word, pending.cells)
@@ -966,6 +1003,7 @@ export const useGameStore = defineStore('game', () => {
     foundWords.value = []
     score.value = 0
     clearSuccessHighlight()
+    clearCooldown()
     clearMatchState()
     clearBattle4pState()
   }
@@ -977,6 +1015,7 @@ export const useGameStore = defineStore('game', () => {
     battle4pPhase.value = 'idle'
     battle4pEnd.value = null
     clearSuccessHighlight()
+    clearCooldown()
   }
 
   async function refreshEconomy() {
@@ -1004,6 +1043,8 @@ export const useGameStore = defineStore('game', () => {
     score,
     timeLeft,
     lastFeedback,
+    cooldownLeft,
+    cooldownLabel,
     lastFloatScore,
     lastFoundRarity,
     invalidAttempts,

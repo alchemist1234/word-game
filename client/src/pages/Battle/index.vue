@@ -218,6 +218,9 @@ onBackPress(() => {
         </view>
         <view class="middle">
           <text class="timer">{{ remainingText }}</text>
+          <text v-if="store.cooldownLeft > 0" class="cooldown-badge">
+            {{ store.cooldownLabel }} {{ Math.ceil(store.cooldownLeft / 1000) }}s
+          </text>
           <view v-if="!store.wsConnected" class="reconnect-tip">连接断开，重连中...</view>
           <view class="opp-float" :class="{ 'opp-float-show': oppFloatVisible }">
             {{ oppFloatText }}
@@ -379,6 +382,7 @@ onBackPress(() => {
 .side-name { font-size: 26rpx; color: #8a7a6a; }
 .side-score { font-size: 48rpx; font-weight: bold; color: #3a2e2e; }
 .middle { display: flex; flex-direction: column; align-items: center; gap: 8rpx; }
+.cooldown-badge { font-size: 20rpx; color: #8a6d1f; background: #fff4cc; border: 1rpx solid #e0b84a; border-radius: 16rpx; padding: 2rpx 10rpx; white-space: nowrap; }
 .timer { font-size: 34rpx; font-weight: bold; color: #d94a4a; }
 .reconnect-tip { font-size: 22rpx; color: #d94a4a; }
 .opp-float {

@@ -106,6 +106,7 @@ export interface GridResponse {
 export interface SubmitWordResponse {
   valid: boolean
   reason?: string
+  retryAfterMs?: number
   score?: number
   rarity?: string
   totalScore?: number

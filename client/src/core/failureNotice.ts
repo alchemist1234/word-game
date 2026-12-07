@@ -7,6 +7,8 @@ const FAIL_REASON_TEXT: Record<string, string> = {
   game_finished: '本局已结束',
   game_expired: '本局已超时',
   request_failed: '提交失败，请重试',
+  cooldown: '猜词过于频繁',
+  too_fast: '操作过快',
 }
 
 export interface FailureNotice {
@@ -17,6 +19,9 @@ export interface FailureNotice {
 /** 失败词条文案；未知原因回退为“不是有效词”。 */
 export function formatFailureNotice(notice: FailureNotice | null): string {
   if (!notice) return ''
+  if (notice.reason === 'cooldown' || notice.reason === 'too_fast') {
+    return FAIL_REASON_TEXT[notice.reason]
+  }
   return `「${notice.word}」${FAIL_REASON_TEXT[notice.reason] ?? '不是有效词'}`
 }
 

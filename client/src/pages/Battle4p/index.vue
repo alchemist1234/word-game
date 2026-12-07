@@ -145,6 +145,9 @@ onBackPress(() => {
           <text class="side-rank-4p">#{{ p.rank || '-' }}</text>
         </view>
         <view class="timer-4p">{{ remainingText }}</view>
+        <text v-if="store.cooldownLeft > 0" class="cooldown-badge">
+          {{ store.cooldownLabel }} {{ Math.ceil(store.cooldownLeft / 1000) }}s
+        </text>
       </view>
 
       <view class="current-word">
@@ -202,6 +205,7 @@ onBackPress(() => {
 .side-score-4p{font-size:32rpx;font-weight:bold;color:#3a2e2e}
 .side-rank-4p{font-size:18rpx;color:#e67e22}
 .timer-4p{width:100%;text-align:center;font-size:30rpx;font-weight:bold;color:#d94a4a;margin-top:8rpx}
+.cooldown-badge{align-self:center;font-size:20rpx;color:#8a6d1f;background:#fff4cc;border:1rpx solid #e0b84a;border-radius:16rpx;padding:2rpx 10rpx;white-space:nowrap}
 .current-word{position:relative;height:72rpx;display:flex;align-items:center;justify-content:center;margin:16rpx 0}
 .word-text{font-size:40rpx;font-weight:bold;color:#3a2e2e;letter-spacing:8rpx}
 .word-error{font-size:30rpx;letter-spacing:2rpx;color:#d94a4a}

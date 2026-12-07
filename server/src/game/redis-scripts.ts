@@ -1,3 +1,8 @@
+import {
+  FREE_INVALID_GUESSES,
+  INVALID_COOLDOWN_TABLE,
+} from './guess-guard'
+
 /**
  * Redis Lua 脚本：提词计分必须在服务端原子完成。
  * 读改写分离会导致并发请求同时通过 duplicate 检查并覆盖分数。
@@ -55,7 +60,10 @@ local newScore = currentScore + delta
 
 redis.call('SADD', foundKey, word)
 redis.call('HSET', sessionKey,
-  'score', tostring(newScore)
+  'score', tostring(newScore),
+  'invalidStreak', '0',
+  'cooldownUntil', '0',
+  'lastInvalidAt', '0'
 )
 if fields['nextDouble'] == '1' then
   redis.call('HSET', sessionKey, 'nextDouble', '0')
@@ -94,6 +102,53 @@ return {
   tostring(remainingSec),
   fields['matchId'] or ''
 }
+`
+
+export const CHECK_SUBMIT_GATE_SCRIPT = `
+local sessionKey = KEYS[1]
+local now = tonumber(ARGV[1])
+
+if redis.call('EXISTS', sessionKey) == 0 then
+  return {'missing'}
+end
+
+local cooldownUntil = tonumber(redis.call('HGET', sessionKey, 'cooldownUntil')) or 0
+if cooldownUntil > now then
+  return {'cooldown', tostring(cooldownUntil - now)}
+end
+
+return {'ok', '0'}
+`
+
+export const RECORD_INVALID_GUESS_SCRIPT = `
+local sessionKey = KEYS[1]
+local now = tonumber(ARGV[1])
+local throttle = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+
+if redis.call('EXISTS', sessionKey) == 0 then
+  return {'missing'}
+end
+
+local lastInvalidAt = tonumber(redis.call('HGET', sessionKey, 'lastInvalidAt')) or 0
+if lastInvalidAt > 0 and (now - lastInvalidAt) < throttle then
+  return {'too_fast', tostring(throttle - (now - lastInvalidAt))}
+end
+
+local streak = redis.call('HINCRBY', sessionKey, 'invalidStreak', 1)
+local cooldownMs = 0
+if streak > ${FREE_INVALID_GUESSES} then
+  local cooldowns = {${INVALID_COOLDOWN_TABLE.join(',')}}
+  local index = streak
+  if index > #cooldowns then
+    index = #cooldowns
+  end
+  cooldownMs = cooldowns[index + 1]
+  redis.call('HSET', sessionKey, 'cooldownUntil', tostring(now + cooldownMs))
+end
+redis.call('HSET', sessionKey, 'lastInvalidAt', tostring(now))
+redis.call('EXPIRE', sessionKey, ttl)
+return {'ok', tostring(streak), tostring(cooldownMs)}
 `
 
 export const ASSERT_END_LOCK_SCRIPT = `
