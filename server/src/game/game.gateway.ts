@@ -186,7 +186,20 @@ export class GameGateway
           (typeof message.requestId !== 'string' ||
             message.requestId.length > MAX_REQUEST_ID_LENGTH))
       ) {
-        return { event: 'error', data: { message: 'invalid submit_word payload' } }
+        // 回显 requestId 让客户端能清掉待匹配项；过长的 requestId 不回显，避免响应被放大
+        const echoRequestId =
+          typeof requestId === 'string' &&
+          requestId.length <= MAX_REQUEST_ID_LENGTH
+            ? requestId
+            : undefined
+        return {
+          event: 'error',
+          data: {
+            code: 'INVALID_PAYLOAD',
+            message: '划词数据无效，请重新划词',
+            requestId: echoRequestId,
+          },
+        }
       }
       const cells: CellPos[] = message.cells.map(([row, col]) => ({
         row,

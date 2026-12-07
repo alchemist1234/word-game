@@ -10,8 +10,6 @@ import type { GameEndResult } from '../game/game.service'
 
 const result: GameEndResult = {
   score: 12,
-  comboScore: 0,
-  maxCombo: 2,
   potentialCount: 3,
   perfect: false,
   perfectBonus: 0,

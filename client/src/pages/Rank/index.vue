@@ -54,7 +54,6 @@ function startRanked() {
       <view v-if="economy" class="eco">
         <text>🪙 {{ economy.coins }}  💎 {{ economy.diamonds }}  ⚡ {{ economy.stamina }}/{{ economy.maxStamina }}</text>
       </view>
-      <text class="desc">自然月赛季重置保留60%积分，胜+20±段位差，负-10±段位差</text>
       <button class="rank-start" :disabled="starting" @tap="startRanked">{{ starting ? '进入中...' : '开始段位赛' }}</button>
     </view>
   </view>
@@ -70,6 +69,5 @@ function startRanked() {
 .stats { display: flex; flex-direction: row; gap: 24rpx; margin-top: 16rpx; }
 .stat { font-size: 26rpx; color: #3a2e2e; }
 .eco { font-size: 24rpx; color: #8a7a6a; margin-top: 12rpx; }
-.desc { font-size: 22rpx; color: #b0a090; margin-top: 20rpx; text-align: center; }
 .rank-start { margin-top: 20rpx; background: #2980b9; color: #fff; border-radius: 12rpx; font-size: 28rpx; }
 </style>

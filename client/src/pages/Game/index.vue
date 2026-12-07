@@ -5,18 +5,14 @@ import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import SoundToggle from '../../components/SoundToggle.vue'
 import type { CellPos } from '../../core/types'
-import { foundCellSet } from '../../core/rarity'
 import { describeStartError } from '../../core/startError'
+import { formatFailureNotice, isDuplicateFailure } from '../../core/failureNotice'
 import { playSuccess, playIdiom } from '../../utils/sound'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
 import { fetchItems, useItem, type ItemConfig, startDailyRequest, startChallengeRequest, fetchInventory, fetchEconomy, applyWord } from '../../api'
 
 const store = useGameStore()
-const { comboBarWidth, failFlash } = useBattleFeedback({
-  pauseWhen: () =>
-    store.freezeUntil !== null && Date.now() < store.freezeUntil,
-  clearFeedback: false,
-})
+const { failFlash } = useBattleFeedback({ clearFeedback: false })
 const itemConfigs = ref<ItemConfig[]>([])
 const hintCell = ref<{ row: number; col: number } | null>(null)
 const hintChar = ref<string | null>(null)
@@ -67,22 +63,12 @@ const showApplyEntry = computed(
     !store.battle4pMode,
 )
 
-const FAIL_REASON_TEXT: Record<string, string> = {
-  duplicate: '已经找过',
-  not_in_dict: '暂未收录',
-  path_invalid: '路径不连续',
-  word_not_match: '字不匹配',
-  game_finished: '本局已结束',
-  game_expired: '本局已超时',
-  request_failed: '提交失败，请重试',
-}
-
-/** 失败词条文案：短暂显示，和红色失败路径一起出现。 */
-const failureText = computed(() => {
-  const notice = store.failureNotice
-  if (!notice) return ''
-  return `「${notice.word}」${FAIL_REASON_TEXT[notice.reason] ?? '不是有效词'}`
-})
+/** 失败词条文案：短暂显示，和失败路径一起出现。 */
+const failureText = computed(() => formatFailureNotice(store.failureNotice))
+/** 已找过的词不是错误：提示走绿色，和未收录等失败词的红色区分 */
+const isDuplicateNotice = computed(
+  () => isDuplicateFailure(store.failureNotice),
+)
 watch(
   () => store.lastFailWord,
   () => {
@@ -459,8 +445,6 @@ function onRetrySettlement() {
 }
 
 // 已找到词的格子集合（轻微高亮）
-const foundCells = computed(() => foundCellSet(store.foundWords))
-
 const grid = computed(() => store.grid)
 
 const sortedFoundWords = computed(() => [...store.foundWords].reverse())
@@ -474,38 +458,62 @@ const timeText = computed(() => {
 
 const isLowTime = computed(() => store.timeLeft <= 30)
 
-// 关卡目标文案（与后端 calcThresholds 同口径：1星=目标×0.5，2星=目标，3星=目标×1.5）
-const star1 = (goal: number): number => Math.max(1, Math.round(goal * 0.5))
-const star2 = (goal: number): number => Math.max(1, goal)
-const star3 = (goal: number): number =>
-  Math.max(star2(goal) + 1, Math.round(goal * 1.5))
-function starLine(goal: number, unit = ''): string {
-  return `1★${star1(goal)} · 2★${star2(goal)} · 3★${star3(goal)}${unit ? ` ${unit}` : ''}`
+// 关卡目标文案：星级阈值以服务端锁定值为准；旧服务端没有该字段时回退到旧公式。
+function fallbackStarThresholds(goal: number): [number, number, number] {
+  const s2 = Math.max(1, goal)
+  return [
+    Math.max(1, Math.round(goal * 0.5)),
+    s2,
+    Math.max(s2 + 1, Math.round(goal * 1.5)),
+  ]
 }
+const starThresholds = computed<[number, number, number] | null>(() => {
+  const fromServer = store.levelStarThresholds
+  if (fromServer.length === 3) {
+    return [fromServer[0], fromServer[1], fromServer[2]]
+  }
+  const o = store.objective
+  if (!o) return null
+  const goal = o.type === 'timeLimit' ? (o.score ?? 0) : (o.target ?? 0)
+  if (goal <= 0) return null
+  return fallbackStarThresholds(goal)
+})
+function starLine(unit = ''): string {
+  const thresholds = starThresholds.value
+  if (!thresholds) return ''
+  return `1★${thresholds[0]} · 2★${thresholds[1]} · 3★${thresholds[2]}${unit ? ` ${unit}` : ''}`
+}
+const displayGoal = computed(() => {
+  const o = store.objective
+  if (!o) return 0
+  const base = o.type === 'timeLimit' ? (o.score ?? 0) : (o.target ?? 0)
+  if (store.levelMercy && starThresholds.value) return starThresholds.value[1]
+  return base
+})
 const objectiveText = computed(() => {
   if (!store.levelMode || !store.objective) return ''
   const o = store.objective
   if (o.type === 'specificWord') {
-    const goal = o.target ?? 0
+    const goal = displayGoal.value
     const n = store.foundWords.filter((w) => w.word.includes(o.char ?? '')).length
-    return `找到${goal}个含“${o.char ?? ''}”的词（当前${n}）· ${starLine(goal, '个')}`
+    return `找到${goal}个含“${o.char ?? ''}”的词（当前${n}）· ${starLine('个')}`
   }
   if (o.type === 'score') {
-    const goal = o.target ?? 0
-    return `目标 ${goal} 分（当前 ${store.score}）· ${starLine(goal, '分')}`
+    const goal = displayGoal.value
+    return `目标 ${goal} 分（当前 ${store.score}）· ${starLine('分')}`
   }
   if (o.type === 'wordCount') {
-    const goal = o.target ?? 0
-    return `找到 ${goal} 个词（当前 ${store.foundWords.length}）· ${starLine(goal, '个')}`
+    const goal = displayGoal.value
+    return `找到 ${goal} 个词（当前 ${store.foundWords.length}）· ${starLine('个')}`
   }
   if (o.type === 'idiom') {
-    const goal = o.target ?? 0
+    const goal = displayGoal.value
     const n = store.foundWords.filter((w) => w.rarity === 'idiom').length
-    return `找到 ${goal} 个成语（当前 ${n}）· ${starLine(goal, '个')}`
+    return `找到 ${goal} 个成语（当前 ${n}）· ${starLine('个')}`
   }
   if (o.type === 'timeLimit') {
-    const goal = o.score ?? 0
-    return `限时得 ${goal} 分（当前 ${store.score}）· ${starLine(goal, '分')}`
+    const goal = displayGoal.value
+    return `限时得 ${goal} 分（当前 ${store.score}）· ${starLine('分')}`
   }
   return ''
 })
@@ -629,15 +637,6 @@ watch(
         <text v-if="freezeLeft > 0" class="freeze-hint">冻结 {{ freezeLeft }}s</text>
       </view>
 
-      <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
-        <text v-if="store.combo > 0" class="combo-text">
-          连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
-        </text>
-        <view class="combo-track">
-          <view class="combo-fill" :style="{ width: comboBarWidth }" />
-        </view>
-      </view>
-
       <view class="word-area">
         <view v-if="showApplyEntry && store.lastFailWord" class="apply-entry">
           <text class="apply-text">“{{ store.lastFailWord }}”暂未收录</text>
@@ -652,13 +651,12 @@ watch(
         </view>
         <view v-else class="current-word">
           <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
-          <text v-else-if="failureText" class="word-text word-error">{{ failureText }}</text>
+          <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
           <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
         </view>
         <view class="float-score" :class="[floatColorClass, { 'float-show': floatVisible }]">
           <template v-if="store.lastFloatScore !== null">
             <text>+{{ store.lastFloatScore }}</text>
-            <text v-if="store.comboBonus > 0" class="float-mult">+{{ store.comboBonus }}</text>
           </template>
         </view>
       </view>
@@ -672,8 +670,8 @@ watch(
           v-if="grid.length > 0"
           :grid="grid"
           :selected-cells="store.selectedCells"
-          :found-cells="foundCells"
           :failed-cells="store.failedCells"
+          :failed-kind="isDuplicateNotice ? 'duplicate' : 'error'"
           :hint-cell="hintCell"
           @select="onSelect"
           @retreat="onRetreat"
@@ -874,39 +872,6 @@ watch(
   color: #2a70b9;
   font-weight: bold;
 }
-.combo-bar {
-  width: var(--content-width);
-  height: 52rpx; /* 固定高度占位：连击条显隐不影响网格布局，避免 hitTest 错位 */
-  margin-bottom: 8rpx;
-  overflow: hidden;
-}
-.combo-idle {
-  visibility: hidden; /* 无连击时内容隐藏但保留高度，网格位置稳定 */
-}
-.combo-text {
-  display: block;
-  font-size: 26rpx;
-  line-height: 34rpx; /* 固定行高，防止文本溢出被 height/overflow 裁剪 */
-  color: #d97a1e;
-  font-weight: bold;
-}
-.combo-mult {
-  font-size: 22rpx;
-  color: #d97a1e;
-}
-.combo-track {
-  height: 10rpx;
-  background: #e8e0d0;
-  border-radius: 5rpx;
-  margin-top: 6rpx;
-  overflow: hidden;
-}
-.combo-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #d97a1e, #f0a030);
-  border-radius: 5rpx;
-  transition: width 0.1s linear;
-}
 .current-word {
   width: 100%;
   height: 100%;
@@ -933,6 +898,11 @@ watch(
   font-size: 30rpx;
   letter-spacing: 2rpx;
   color: #d94a4a;
+}
+.word-duplicate {
+  font-size: 30rpx;
+  letter-spacing: 2rpx;
+  color: #3f8f5a;
 }
 .word-placeholder {
   font-size: 28rpx;
@@ -991,10 +961,6 @@ watch(
 }
 .float-idiom {
   color: #d4a017;
-}
-.float-mult {
-  font-size: 36rpx;
-  margin-left: 8rpx;
 }
 .float-show {
   opacity: 1;

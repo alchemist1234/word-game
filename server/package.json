@@ -16,7 +16,9 @@
     "admin:create": "ts-node src/scripts/create-admin.ts",
     "dict:build": "node scripts/dict-v2/build.js",
     "dict:import": "node scripts/dict-v2/import.js",
-    "dict:import:dry": "node scripts/dict-v2/import.js --dry-run"
+    "dict:import:dry": "node scripts/dict-v2/import.js --dry-run",
+    "levels:audit": "ts-node scripts/audit-levels.ts",
+    "config:publish-levels": "ts-node scripts/publish-levels.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.28",

@@ -19,6 +19,8 @@ import {
 import { connectSocket, sendWs, isWsConnected, type WsMessage } from '../api/socket'
 
 const GAME_DURATION = 90
+/** 词库最长 6 字（与服务端 MAX_WORD_LENGTH 一致）：划词超过上限不再追加，避免提交非法 payload */
+const MAX_WORD_CHARS = 6
 
 let timerId: ReturnType<typeof setInterval> | null = null
 let requestSequence = 0
@@ -63,7 +65,7 @@ export const useGameStore = defineStore('game', () => {
   const firstClear = ref(false)
   const newUnlocked = ref<string[]>([])
 
-  /** 迭代9-1：记录一次未收录失败，连击（提交）满2次才列入申请视野 */
+  /** 迭代9-1：记录一次未收录失败，同一词提交满2次才列入申请视野 */
   function trackInvalidAttempt(word: string, cells: CellPos[]) {
     const count = (invalidCounts.value[word] ?? 0) + 1
     invalidCounts.value[word] = count
@@ -123,16 +125,13 @@ export const useGameStore = defineStore('game', () => {
   const loading = ref(false)
   const errorMsg = ref<string | null>(null)
   const settlementError = ref<string | null>(null)
-  const combo = ref(0)
-  const comboBonus = ref(0)
-  const comboScore = ref(0)
-  const maxCombo = ref(0)
   const potentialCount = ref(0)
   // 闯关模式
   const levelMode = ref(false)
   const levelId = ref<string>('')
   const levelTitle = ref<string>('')
   const objective = ref<{ type: string; target?: number; score?: number; char?: string } | null>(null)
+  const levelStarThresholds = ref<number[]>([])
   const lastStars = ref(0)
   const canNext = ref(false)
   const nextLevelId = ref<string | null>(null)
@@ -140,6 +139,7 @@ export const useGameStore = defineStore('game', () => {
   const perfectBonus = ref(0)
   const unfoundWords = ref<Array<{ word: string; rarity: string }>>([])
   const isBossLevel = ref(false)
+  const levelMercy = ref(false)
   // 每日/好友挑战模式（迭代7）
   const dailyMode = ref(false)
   const dailyDate = ref('')
@@ -163,12 +163,13 @@ export const useGameStore = defineStore('game', () => {
     nickname: string
     rankTier: number
     score: number
-    combo: number
   } | null>(null)
   const matchRemaining = ref(0)
   const matchPhase = ref<'idle' | 'queuing' | 'countdown' | 'playing' | 'finished'>('idle')
   const matchEnd = ref<{
     winnerUserId: number | null
+    /** 己方是否获胜（以服务端判定为准） */
+    won: boolean
     /** 是否有认输/断线判负 */
     forfeit: boolean
     /** 判负原因：主动认输 abandon / 断线超时 disconnect */
@@ -185,7 +186,7 @@ export const useGameStore = defineStore('game', () => {
   const rankInfo = ref<{ rankTier: number; rankScore: number; wins: number; losses: number; winRate: number; season: string } | null>(null)
   // 迭代8a：4人混战
   const battle4pMode = ref(false)
-  const battle4pPlayers = ref<Array<Battle4pPlayerView & { score: number; combo: number; rank: number }>>([])
+  const battle4pPlayers = ref<Array<Battle4pPlayerView & { score: number; rank: number }>>([])
   const battle4pRemaining = ref(0)
   const battle4pPhase = ref<'idle' | 'queuing' | 'countdown' | 'playing' | 'finished'>('idle')
   interface Battle4pRankEntry {
@@ -201,7 +202,6 @@ export const useGameStore = defineStore('game', () => {
   interface MatchPlayerView {
     score: number
     rareCount: number
-    maxCombo: number
     foundWords: Array<{ word: string; score: number; rarity: string }>
   }
   interface MatchStartData {
@@ -252,12 +252,11 @@ export const useGameStore = defineStore('game', () => {
     matchSessionId.value = d.mySid
     grid.value = d.grid
     score.value = 0
-    combo.value = 0
     foundWords.value = []
     matchRemaining.value = d.duration
     matchPhase.value = 'countdown'
     phase.value = 'playing'
-    opponent.value = { ...d.opponent, score: 0, combo: 0 }
+    opponent.value = { ...d.opponent, score: 0 }
   }
   // WebSocket 提词待匹配队列（按 requestId 关联，避免乱序响应错配）
   const pendingWords = ref<PendingWord[]>([])
@@ -286,17 +285,15 @@ export const useGameStore = defineStore('game', () => {
     errorMsg.value = null
     settlementError.value = null
     settling.value = false
-    combo.value = 0
-    comboBonus.value = 0
-    comboScore.value = 0
-    maxCombo.value = 0
     potentialCount.value = 0
     lastStars.value = 0
+    levelStarThresholds.value = []
     perfect.value = false
     perfectBonus.value = 0
     unfoundWords.value = []
     pendingWords.value = []
     isBossLevel.value = false
+    levelMercy.value = false
     invalidAttempts.value = []
     invalidCounts.value = {}
     lastFailWord.value = null
@@ -381,6 +378,8 @@ export const useGameStore = defineStore('game', () => {
       grid.value = res.grid
       timeLeft.value = res.duration
       objective.value = res.objective
+      levelStarThresholds.value = res.starThresholds ?? []
+      levelMercy.value = res.mercy ?? false
       levelTitle.value = res.title
       isBossLevel.value = res.boss ?? false
       timerId = setInterval(tick, 1000)
@@ -458,6 +457,8 @@ export const useGameStore = defineStore('game', () => {
     if (phase.value !== 'playing' || settling.value) return
     // 新一次划词立即收起上一次的红色失败路径
     clearFailureDisplay()
+    // 词库只收录 2-6 字词：满 6 字后忽略后续格子，划词不会长到提交非法数据
+    if (selectedCells.value.length >= MAX_WORD_CHARS) return
     selectedCells.value.push(cell)
   }
 
@@ -555,9 +556,6 @@ export const useGameStore = defineStore('game', () => {
         rarity: (res.rarity ?? 'common') as Rarity,
       })
       score.value = res.totalScore ?? score.value + res.score
-      combo.value = res.combo ?? 0
-      comboBonus.value = res.comboBonus ?? 0
-      maxCombo.value = Math.max(maxCombo.value, combo.value)
       lastFeedback.value = 'success'
       lastFloatScore.value = res.score
       lastFoundRarity.value = res.rarity ?? null
@@ -603,14 +601,13 @@ export const useGameStore = defineStore('game', () => {
     matchSessionId.value = d.mySid
     grid.value = d.grid
     score.value = 0
-    combo.value = 0
     foundWords.value = []
     battle4pRemaining.value = d.duration
     matchRemaining.value = d.duration
     battle4pPhase.value = 'countdown'
     matchPhase.value = 'countdown'
     phase.value = 'playing'
-    battle4pPlayers.value = d.players.map(p => ({ ...p, score: 0, combo: 0, rank: 0 }))
+    battle4pPlayers.value = d.players.map(p => ({ ...p, score: 0, rank: 0 }))
   }
 
   /** WebSocket 消息分发 */
@@ -643,17 +640,16 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     if (msg.event === 'match_tick_4p') {
-      const d = msg.data as { remainingSec: number; myScore: number; myCombo: number; players: Array<{ userId: number; score: number; combo: number; isAi: boolean }>; ranks: Array<{ userId: number; score: number; rank: number }> }
+      const d = msg.data as { remainingSec: number; myScore: number; players: Array<{ userId: number; score: number; isAi: boolean }>; ranks: Array<{ userId: number; score: number; rank: number }> }
       battle4pRemaining.value = d.remainingSec
       matchRemaining.value = d.remainingSec
       score.value = d.myScore
-      combo.value = d.myCombo
       phase.value = 'playing'
       battle4pPhase.value = 'playing'
       matchPhase.value = 'playing'
       if (d.ranks) {
         const rankMap = new Map(d.ranks.map(r => [r.userId, r.rank]))
-        battle4pPlayers.value = battle4pPlayers.value.map(p => ({ ...p, score: d.players.find(x => x.userId === p.userId)?.score ?? p.score, combo: d.players.find(x => x.userId === p.userId)?.combo ?? p.combo, rank: rankMap.get(p.userId) ?? p.rank }))
+        battle4pPlayers.value = battle4pPlayers.value.map(p => ({ ...p, score: d.players.find(x => x.userId === p.userId)?.score ?? p.score, rank: rankMap.get(p.userId) ?? p.rank }))
       }
       return
     }
@@ -701,16 +697,12 @@ export const useGameStore = defineStore('game', () => {
         remainingSec: number
         myScore: number
         opponentScore: number
-        myCombo: number
-        opponentCombo: number
       }
       matchRemaining.value = d.remainingSec
       score.value = d.myScore
-      combo.value = d.myCombo
       phase.value = 'playing'
       if (opponent.value) {
         opponent.value.score = d.opponentScore
-        opponent.value.combo = d.opponentCombo
       }
       matchPhase.value = 'playing'
       return
@@ -739,12 +731,13 @@ export const useGameStore = defineStore('game', () => {
       score.value = d.myScore
       matchPhase.value = 'playing'
       phase.value = 'playing'
-      opponent.value = { ...d.opponent, score: d.opponentScore, combo: 0 }
+      opponent.value = { ...d.opponent, score: d.opponentScore }
       return
     }
     if (msg.event === 'match_end') {
       const data = msg.data as {
         winnerUserId: number | null
+        won: boolean
         forfeit?: boolean
         forfeitReason?: 'abandon' | 'disconnect' | null
         opponentForfeit?: boolean
@@ -753,6 +746,7 @@ export const useGameStore = defineStore('game', () => {
       }
       matchEnd.value = {
         winnerUserId: data.winnerUserId,
+        won: data.won,
         forfeit: data.forfeit ?? false,
         forfeitReason: data.forfeitReason ?? null,
         opponentForfeit: data.opponentForfeit ?? false,
@@ -792,8 +786,6 @@ export const useGameStore = defineStore('game', () => {
       if (levelMode.value) {
         const res = await submitLevelApi(matchSessionId.value)
         score.value = res.score
-        comboScore.value = res.comboScore
-        maxCombo.value = res.maxCombo
         potentialCount.value = res.potentialCount
         lastStars.value = res.stars
         canNext.value = res.canNext
@@ -813,7 +805,6 @@ export const useGameStore = defineStore('game', () => {
       } else if (dailyMode.value) {
         const res = await submitDailyRequest(matchSessionId.value)
         score.value = res.score
-        maxCombo.value = res.maxCombo
         potentialCount.value = 0
         dailyAttemptsLeft.value = res.attemptsLeft
         dailyBest.value = res.myBest
@@ -826,7 +817,6 @@ export const useGameStore = defineStore('game', () => {
       } else if (challengeMode.value && challengeId.value) {
         const res = await submitChallengeRequest(challengeId.value, matchSessionId.value)
         score.value = res.my.score
-        maxCombo.value = res.my.maxCombo
         foundWords.value = res.my.foundWords.map((f) => ({
           word: f.word,
           cells: [],
@@ -843,8 +833,6 @@ export const useGameStore = defineStore('game', () => {
       } else {
         const res = await endGameApi(matchSessionId.value)
         score.value = res.score
-        comboScore.value = res.comboScore
-        maxCombo.value = res.maxCombo
         potentialCount.value = res.potentialCount
         perfect.value = res.perfect
         perfectBonus.value = res.perfectBonus
@@ -953,7 +941,6 @@ export const useGameStore = defineStore('game', () => {
     grid.value = []
     foundWords.value = []
     score.value = 0
-    combo.value = 0
     clearMatchState()
     clearBattle4pState()
   }
@@ -1010,15 +997,12 @@ export const useGameStore = defineStore('game', () => {
     loading,
     errorMsg,
     settlementError,
-    combo,
-    comboBonus,
-    comboScore,
-    maxCombo,
     potentialCount,
     levelMode,
     levelId,
     levelTitle,
     objective,
+    levelStarThresholds,
     lastStars,
     canNext,
     nextLevelId,
@@ -1026,6 +1010,7 @@ export const useGameStore = defineStore('game', () => {
     perfectBonus,
     unfoundWords,
     isBossLevel,
+    levelMercy,
     dailyMode,
     dailyDate,
     dailyAttemptsLeft,

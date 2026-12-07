@@ -4,7 +4,8 @@ import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
-import { foundCellSet, sortByRarity } from '../../core/rarity'
+import { sortByRarity } from '../../core/rarity'
+import { formatFailureNotice, isDuplicateFailure } from '../../core/failureNotice'
 import { abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
@@ -76,8 +77,9 @@ function onClear() {
 }
 
 const grid = computed(() => store.grid)
-const foundCells = computed(() => foundCellSet(store.foundWords))
 const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
+const failureText = computed(() => formatFailureNotice(store.failureNotice))
+const isDuplicateNotice = computed(() => isDuplicateFailure(store.failureNotice))
 
 // ===== 对局数据 =====
 const myScore = computed(() => store.score)
@@ -107,7 +109,7 @@ watch(
   },
 )
 
-const { comboBarWidth, failFlash } = useBattleFeedback()
+const { failFlash } = useBattleFeedback()
 
 // ===== 结算 =====
 const end = computed(() => store.matchEnd)
@@ -186,7 +188,7 @@ onBackPress(() => {
         <text class="queuing-dot">●</text>
         <text class="queuing-dot">●</text>
       </view>
-      <view class="queue-tip">已等待 {{ queueSeconds }}s · 30 秒内无真人将匹配 AI</view>
+      <view class="queue-tip">已等待 {{ queueSeconds }}s</view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view v-if="queueError" class="retry-btn" @tap="onCancel">返回大厅</view>
       <view v-else class="cancel-btn" @tap="onCancel">取消匹配</view>
@@ -224,17 +226,9 @@ onBackPress(() => {
         </view>
       </view>
 
-      <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
-        <text v-if="store.combo > 0" class="combo-text">
-          连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text>
-        </text>
-        <view class="combo-track">
-          <view class="combo-fill" :style="{ width: comboBarWidth }" />
-        </view>
-      </view>
-
       <view class="current-word">
         <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
+        <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
         <text v-else class="word-placeholder">滑动连接相邻汉字</text>
       </view>
 
@@ -243,7 +237,8 @@ onBackPress(() => {
           v-if="grid.length > 0"
           :grid="grid"
           :selected-cells="store.selectedCells"
-          :found-cells="foundCells"
+          :failed-cells="store.failedCells"
+          :failed-kind="isDuplicateNotice ? 'duplicate' : 'error'"
           @select="onSelect"
           @retreat="onRetreat"
           @submit="onSubmit"
@@ -272,7 +267,7 @@ onBackPress(() => {
         <view class="result-side">
           <text class="result-name">我</text>
           <text class="result-score">{{ end.my.score }} 分</text>
-          <text class="result-sub">稀有 {{ end.my.rareCount }} · 连击峰值 {{ end.my.maxCombo }}</text>
+          <text class="result-sub">稀有 {{ end.my.rareCount }}</text>
         </view>
         <view class="result-vs">VS</view>
         <view class="result-side">
@@ -281,7 +276,7 @@ onBackPress(() => {
             <text v-if="end.opponentForfeit" class="forfeit-badge">{{ forfeitBadgeText }}</text>
           </view>
           <text class="result-score">{{ end.opponent.score }} 分</text>
-          <text class="result-sub">稀有 {{ end.opponent.rareCount }} · 连击峰值 {{ end.opponent.maxCombo }}</text>
+          <text class="result-sub">稀有 {{ end.opponent.rareCount }}</text>
         </view>
       </view>
       <view class="result-words">
@@ -387,40 +382,6 @@ onBackPress(() => {
 }
 .opp-float-show { opacity: 1; }
 
-.combo-bar {
-  width: 100%;
-  height: 52rpx; /* 固定高度占位：连击条显隐不影响网格布局，避免命中错位 */
-  margin-bottom: 8rpx;
-  overflow: hidden;
-}
-.combo-idle {
-  visibility: hidden; /* 无连击时内容隐藏但保留高度 */
-}
-.combo-text {
-  display: block;
-  font-size: 26rpx;
-  line-height: 34rpx; /* 固定行高，防止文本溢出被 height/overflow 裁剪 */
-  color: #d97a1e;
-  font-weight: bold;
-}
-.combo-mult {
-  font-size: 22rpx;
-  color: #d97a1e;
-}
-.combo-track {
-  height: 10rpx;
-  background: #e8e0d0;
-  border-radius: 5rpx;
-  margin-top: 6rpx;
-  overflow: hidden;
-}
-.combo-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #d97a1e, #f0a030);
-  border-radius: 5rpx;
-  transition: width 0.1s linear;
-}
-
 .current-word {
   height: 72rpx;
   display: flex;
@@ -429,6 +390,8 @@ onBackPress(() => {
   margin: 16rpx 0;
 }
 .word-text { font-size: 40rpx; font-weight: bold; color: #3a2e2e; letter-spacing: 8rpx; }
+.word-error { font-size: 30rpx; letter-spacing: 2rpx; color: #d94a4a; }
+.word-duplicate { font-size: 30rpx; letter-spacing: 2rpx; color: #3f8f5a; }
 .word-placeholder { font-size: 28rpx; color: #b0a090; }
 
 .board-wrap {

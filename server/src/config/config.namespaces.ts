@@ -36,6 +36,24 @@ const LEVEL_OBJECTIVE_TYPES = [
   'wordCount',
 ]
 const LEVEL_DIFFICULTIES = ['easy', 'standard', 'hard']
+const LEVEL_THEME_TAGS = new Set([
+  '人物',
+  '身体',
+  '情感',
+  '动作',
+  '动物',
+  '植物',
+  '食物',
+  '自然',
+  '时间',
+  '空间',
+  '生活',
+  '社会',
+  '文化',
+  '科技',
+  '军事',
+  '典故',
+])
 const ITEM_COST_TYPES = ['coins', 'diamonds']
 // 与 ItemService.getMode() 的返回值保持一致（无模式标记时为 free）
 const ITEM_MODES = ['level', 'daily', 'friend', 'free', 'pvp_1v1', 'pvp_4p']
@@ -45,6 +63,7 @@ const ACHIEVEMENT_TRIGGERS = [
   'daily',
   'level_complete',
   'match_4p',
+  // 历史触发方式：连击成就已下线，保留白名单以兼容旧发布配置（运行时过滤）
   'maxCombo',
   'pokedex',
   'rank',
@@ -61,6 +80,7 @@ const ACHIEVEMENT_CONDITION_FIELDS: Record<
 > = {
   level_complete: [['level', 'string']],
   word_found: [['rarity', 'string']],
+  // 历史触发方式：兼容旧发布配置，运行时不再检查该类型成就
   maxCombo: [['minCombo', 'number']],
   pokedex: [['collected', 'number']],
   rank: [['tier', 'number']],
@@ -152,6 +172,54 @@ function validateLevels(payload: unknown): string[] {
     if (!isPositiveInt(raw.duration)) pushError(errors, `${at}：duration 必须是正整数`)
     if (raw.boss !== undefined && typeof raw.boss !== 'boolean') {
       pushError(errors, `${at}：boss 必须是布尔值`)
+    }
+    if (raw.theme !== undefined) {
+      const theme = raw.theme
+      if (!isRecord(theme)) {
+        pushError(errors, `${at}：theme 必须是对象`)
+      } else {
+        const chars = theme.chars
+        const tags = theme.tags
+        if (
+          chars !== undefined &&
+          (!Array.isArray(chars) ||
+            chars.length === 0 ||
+            chars.some(
+              (char) =>
+                typeof char !== 'string' || !/^[一-鿿]$/.test(char),
+            ))
+        ) {
+          pushError(errors, `${at}：theme.chars 必须是单个汉字的非空数组`)
+        }
+        if (
+          tags !== undefined &&
+          (!Array.isArray(tags) ||
+            tags.length === 0 ||
+            tags.some(
+              (tag) => typeof tag !== 'string' || !LEVEL_THEME_TAGS.has(tag),
+            ))
+        ) {
+          pushError(errors, `${at}：theme.tags 必须是受控主题标签的非空数组`)
+        }
+        if (
+          (!Array.isArray(chars) || chars.length === 0) &&
+          (!Array.isArray(tags) || tags.length === 0)
+        ) {
+          pushError(errors, `${at}：theme 至少需要 chars 或 tags`)
+        }
+      }
+    }
+    if (raw.capacity !== undefined) {
+      const capacity = raw.capacity
+      if (!isRecord(capacity)) {
+        pushError(errors, `${at}：capacity 必须是对象`)
+      } else {
+        for (const field of ['words', 'idioms', 'char'] as const) {
+          if (capacity[field] !== undefined && !isPositiveInt(capacity[field])) {
+            pushError(errors, `${at}：capacity.${field} 必须是正整数`)
+          }
+        }
+      }
     }
   })
   return errors

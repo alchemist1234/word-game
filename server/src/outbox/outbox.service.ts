@@ -177,11 +177,6 @@ export class OutboxService {
       userId.toString(),
       result.score.toString(),
     )
-    if (result.maxCombo >= 5) {
-      await this.achievementService.check(userId, 'maxCombo', {
-        maxCombo: result.maxCombo,
-      })
-    }
     if (result.foundWords.some((word) => word.rarity === 'idiom')) {
       await this.achievementService.check(userId, 'word_found', { rarity: 'idiom' })
     }

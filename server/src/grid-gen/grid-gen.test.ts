@@ -275,3 +275,49 @@ describe('computePotential', () => {
     expect(words).toContain('朋友')
   })
 })
+
+describe('generateGrid options', () => {
+  it('specificWord：指定字的目标词按配额放置', () => {
+    for (let i = 0; i < 5; i++) {
+      const g = generateGrid('easy', testDict, trie, undefined, {
+        requiredChar: '春',
+        minCharWords: 3,
+      })
+      expect(g.targetWords.filter((w) => w.includes('春')).length).toBeGreaterThanOrEqual(3)
+      expect(g.potentialWords.filter((w) => w.includes('春')).length).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('idiom：成语按配额放置', () => {
+    const idiomSet = new Set(
+      testDict.filter((w) => w.rarity === 'idiom').map((w) => w.word),
+    )
+    for (let i = 0; i < 5; i++) {
+      const g = generateGrid('standard', testDict, trie, undefined, {
+        minIdioms: 3,
+      })
+      expect(g.targetWords.filter((w) => idiomSet.has(w)).length).toBeGreaterThanOrEqual(3)
+      expect(g.potentialWords.filter((w) => idiomSet.has(w)).length).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('theme：主题字优先进入目标词', () => {
+    let themedRuns = 0
+    for (let i = 0; i < 5; i++) {
+      const g = generateGrid('standard', testDict, trie, undefined, {
+        themeChars: ['春'],
+      })
+      if (g.targetWords.some((w) => w.includes('春'))) themedRuns += 1
+    }
+    expect(themedRuns).toBeGreaterThan(0)
+  })
+
+  it('wordCount：潜在词池满足下限', () => {
+    for (let i = 0; i < 3; i++) {
+      const g = generateGrid('standard', testDict, trie, undefined, {
+        minWords: 8,
+      })
+      expect(g.potentialCount).toBeGreaterThanOrEqual(8)
+    }
+  })
+})

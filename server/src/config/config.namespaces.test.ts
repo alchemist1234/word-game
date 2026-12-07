@@ -47,6 +47,38 @@ describe('config namespaces', () => {
     expect(validateConfigPayload('levels', {}) [0]).toContain('非空数组')
   })
 
+  it('validates level theme and capacity', () => {
+    const base = CONFIG_NAMESPACE_META.levels.defaultPayload() as Array<
+      Record<string, unknown>
+    >
+
+    const valid = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    valid[0].theme = { chars: ['春'], tags: ['自然'] }
+    valid[0].capacity = { words: 8 }
+    valid[0].boss = true
+    expect(validateConfigPayload('levels', valid)).toEqual([])
+
+    const badChar = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badChar[0].theme = { chars: ['春天'] }
+    expect(validateConfigPayload('levels', badChar)[0]).toContain('theme.chars')
+
+    const badTag = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badTag[0].theme = { tags: ['不存在的主题'] }
+    expect(validateConfigPayload('levels', badTag)[0]).toContain('theme.tags')
+
+    const badCapacity = JSON.parse(JSON.stringify(base)) as Array<
+      Record<string, unknown>
+    >
+    badCapacity[0].capacity = { idioms: 0 }
+    expect(validateConfigPayload('levels', badCapacity)[0]).toContain('capacity.idioms')
+  })
+
   it('rejects invalid item payloads', () => {
     const base = CONFIG_NAMESPACE_META.items.defaultPayload() as Array<
       Record<string, unknown>

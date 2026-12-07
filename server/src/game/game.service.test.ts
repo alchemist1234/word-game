@@ -96,8 +96,6 @@ describe('GameService authority guards', () => {
       ]),
       potentialCount: '1',
       score: '2',
-      comboScore: '0',
-      maxCombo: '0',
       isPerfect: '0',
       perfectBonus: '0',
     }
@@ -159,8 +157,6 @@ describe('GameService authority guards', () => {
     }
     const cached: GameEndResult = {
       score: 2,
-      comboScore: 0,
-      maxCombo: 0,
       potentialCount: 1,
       perfect: false,
       perfectBonus: 0,

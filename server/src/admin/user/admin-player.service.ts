@@ -66,14 +66,12 @@ export interface AdminPlayerDetail extends AdminPlayerItem {
     status: string
     score: number
     rank: number
-    maxCombo: number
     startedAt: Date
     endedAt: Date | null
   }>
   recentDaily: Array<{
     date: string
     score: number
-    maxCombo: number
     foundCount: number
   }>
   restrictions: AdminPlayerRestriction[]
@@ -217,13 +215,11 @@ export class AdminPlayerService {
             status: string
             score: number
             rank: number
-            maxCombo: number
             startedAt: Date
             endedAt: Date | null
           }>
         >(
           `SELECT m.id, m.mode, m.status, mp.score, mp.rank,
-                  mp."maxCombo" AS "maxCombo",
                   m."startedAt" AS "startedAt", m."endedAt" AS "endedAt"
            FROM match_players mp
            JOIN matches m ON m.id = mp."matchId"
@@ -236,11 +232,10 @@ export class AdminPlayerService {
           Array<{
             date: string
             score: number
-            maxCombo: number
             foundCount: number
           }>
         >(
-          `SELECT date, score, "maxCombo", "foundCount"
+          `SELECT date, score, "foundCount"
            FROM daily_attempts WHERE "userId" = $1
            ORDER BY date DESC, id DESC LIMIT 5`,
           [id],
@@ -292,7 +287,6 @@ export class AdminPlayerService {
         status: match.status,
         score: match.score,
         rank: match.rank,
-        maxCombo: match.maxCombo,
         startedAt: match.startedAt,
         endedAt: match.endedAt,
       })),

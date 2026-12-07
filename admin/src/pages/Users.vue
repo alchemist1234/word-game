@@ -172,14 +172,12 @@
           <el-table-column prop="mode" label="模式" width="100" />
           <el-table-column prop="score" label="得分" width="70" />
           <el-table-column prop="rank" label="名次" width="70" />
-          <el-table-column prop="maxCombo" label="连击" width="70" />
         </el-table>
 
         <h4 class="section-title">每日挑战</h4>
         <el-table :data="detail.recentDaily" size="small" empty-text="暂无记录">
           <el-table-column prop="date" label="日期" width="120" />
           <el-table-column prop="score" label="得分" width="80" />
-          <el-table-column prop="maxCombo" label="连击" width="80" />
           <el-table-column prop="foundCount" label="找词" width="80" />
         </el-table>
 

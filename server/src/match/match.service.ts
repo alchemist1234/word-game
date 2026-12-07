@@ -453,7 +453,7 @@ export class MatchService implements OnModuleDestroy {
     const room: MatchRoom = {
       matchId, type: 'pvp_1v1', mode, grid: gridEntity.grid, size: gridEntity.size, duration: MATCH_DURATION,
       players: new Map([[userIdA, { sid: sessionA.matchSessionId, clientConnected: true, isAi: false }], [userIdB, { sid: sessionB.matchSessionId, clientConnected: true, isAi: false }]]),
-      status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores: new Map([[userIdA, 0], [userIdB, 0]]), aiTimers: new Map(), aiPools: new Map(), aiIndices: new Map(), aiCombo: new Map(),
+      status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores: new Map([[userIdA, 0], [userIdB, 0]]), aiTimers: new Map(), aiPools: new Map(), aiIndices: new Map(),
     }
     this.rooms.set(matchId, room)
     this.playerMatch.set(userIdA, matchId); this.playerMatch.set(userIdB, matchId)
@@ -495,7 +495,7 @@ export class MatchService implements OnModuleDestroy {
     const room: MatchRoom = {
       matchId, type: 'pvp_1v1', mode, grid: gridEntity.grid, size: gridEntity.size, duration: MATCH_DURATION,
       players: new Map([[userId, { sid: sessionHuman.matchSessionId, clientConnected: true, isAi: false }], [aiId, { sid: sessionAi.matchSessionId, clientConnected: true, isAi: true, aiLevel }]]),
-      status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores: new Map([[userId, 0], [aiId, 0]]), aiTimers: new Map(), aiPools: new Map([[aiId, pool]]), aiIndices: new Map([[aiId, 0]]), aiCombo: new Map([[aiId, 0]]),
+      status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores: new Map([[userId, 0], [aiId, 0]]), aiTimers: new Map(), aiPools: new Map([[aiId, pool]]), aiIndices: new Map([[aiId, 0]]),
     }
     this.rooms.set(matchId, room); this.playerMatch.set(userId, matchId)
     this.logger.log(`Match ${matchId}: user ${userId} vs AI ${aiId} ${aiLevel}`)
@@ -542,7 +542,6 @@ export class MatchService implements OnModuleDestroy {
     const lastScores = new Map<number, number>()
     const aiPools = new Map<number, Array<{ word: string; rarity: string; length: number; score: number }>>()
     const aiIndices = new Map<number, number>()
-    const aiCombo = new Map<number, number>()
     const samplePotential = JSON.parse(await this.redis.hget(`match_session:${sessions[0].sid}`, 'potentialWordsWithRarity') ?? '[]') as Array<{ word: string; rarity: string; length: number }>
     for (const { userId, sid } of sessions) {
       const isAi = userId < 0
@@ -559,13 +558,13 @@ export class MatchService implements OnModuleDestroy {
       lastScores.set(userId, 0)
       if (isAi && lvl) {
         const pool = this.aiService.buildCandidatePool(samplePotential, lvl)
-        aiPools.set(userId, pool); aiIndices.set(userId, 0); aiCombo.set(userId, 0)
+        aiPools.set(userId, pool); aiIndices.set(userId, 0)
       } else {
         // for human, ensure playerMatch
         this.playerMatch.set(userId, matchId)
       }
     }
-    const room: MatchRoom = { matchId, type: 'pvp_4p', mode, grid: gridEntity.grid, size: gridEntity.size, duration: MATCH_DURATION, players, status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores, aiTimers: new Map(), aiPools, aiIndices, aiCombo }
+    const room: MatchRoom = { matchId, type: 'pvp_4p', mode, grid: gridEntity.grid, size: gridEntity.size, duration: MATCH_DURATION, players, status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores, aiTimers: new Map(), aiPools, aiIndices }
     this.rooms.set(matchId, room)
     // if AI-only? not possible (at least 1 human)
     this.logger.log(`Match4p ${matchId}: ${userIds.join(',')}`)
@@ -668,8 +667,8 @@ export class MatchService implements OnModuleDestroy {
     const isAiA = aId < 0, isAiB = bId < 0
     const aiLevelA = pa.aiLevel ?? null, aiLevelB = pb.aiLevel ?? null
     await this.matchPlayerRepo.upsert([
-      { matchId, userId: aId, score: statsA.score, rareCount: statsA.rareCount, maxCombo: statsA.maxCombo, rank: rankA, sid: pa.sid, isAi: isAiA, aiLevel: aiLevelA },
-      { matchId, userId: bId, score: statsB.score, rareCount: statsB.rareCount, maxCombo: statsB.maxCombo, rank: rankB, sid: pb.sid, isAi: isAiB, aiLevel: aiLevelB },
+      { matchId, userId: aId, score: statsA.score, rareCount: statsA.rareCount, rank: rankA, sid: pa.sid, isAi: isAiA, aiLevel: aiLevelA },
+      { matchId, userId: bId, score: statsB.score, rareCount: statsB.rareCount, rank: rankB, sid: pb.sid, isAi: isAiB, aiLevel: aiLevelB },
     ], ['matchId', 'sid'])
     // 只有 ranked 模式改变段位；casual/AI 兜底不影响排位分。
     if (room.mode === 'ranked') {
@@ -731,7 +730,7 @@ export class MatchService implements OnModuleDestroy {
       await this.handleSettlementFailure(matchId, room, ids, error)
       return
     }
-    // ranking: sort by score -> rare -> maxCombo, forfeit user forced last
+    // ranking: sort by score -> rare, forfeit user forced last
     let sorted: number[]
     let ranks: Map<number, number>
     let winnerId: number
@@ -744,14 +743,14 @@ export class MatchService implements OnModuleDestroy {
         const sa = statsMap.get(a)!, sb = statsMap.get(b)!
         if (sa.score !== sb.score) return sb.score - sa.score
         if (sa.rareCount !== sb.rareCount) return sb.rareCount - sa.rareCount
-        return sb.maxCombo - sa.maxCombo
+        return 0
       })
       ranks = new Map<number, number>()
       let previousKey: string | null = null
       let previousRank = 0
       sorted.forEach((uid, index) => {
         const stats = statsMap.get(uid)!
-        const key = `${stats.score}:${stats.rareCount}:${stats.maxCombo}`
+        const key = `${stats.score}:${stats.rareCount}`
         const rank = key === previousKey ? previousRank : index + 1
         ranks.set(uid, rank)
         previousKey = key
@@ -771,7 +770,7 @@ export class MatchService implements OnModuleDestroy {
     for (const uid of ids) {
       const rp = room.players.get(uid)!
       const st = statsMap.get(uid)!
-      rows.push(this.matchPlayerRepo.create({ matchId, userId: uid, score: st.score, rareCount: st.rareCount, maxCombo: st.maxCombo, rank: ranks.get(uid)!, sid: rp.sid, isAi: uid < 0, aiLevel: rp.aiLevel ?? null } as Partial<MatchPlayerEntity> as MatchPlayerEntity))
+      rows.push(this.matchPlayerRepo.create({ matchId, userId: uid, score: st.score, rareCount: st.rareCount, rank: ranks.get(uid)!, sid: rp.sid, isAi: uid < 0, aiLevel: rp.aiLevel ?? null } as Partial<MatchPlayerEntity> as MatchPlayerEntity))
     }
     await this.matchPlayerRepo.upsert(rows, ['matchId', 'sid'])
     // 只有 ranked 模式改变段位；4p 以其余真人平均段位作为对手基准。
@@ -811,7 +810,7 @@ export class MatchService implements OnModuleDestroy {
     for (const uid of ids) if (uid > 0) {
       const myStats = statsMap.get(uid)!
       const myRank = ranks.get(uid)!
-      const allRanks = sorted.map(id => ({ userId: id, nickname: playerDisplayName(id, room.players.get(id)), score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, maxCombo: statsMap.get(id)!.maxCombo, rank: ranks.get(id)!, isAi: id < 0, aiLevel: room.players.get(id)!.aiLevel ?? null }))
+      const allRanks = sorted.map(id => ({ userId: id, nickname: playerDisplayName(id, room.players.get(id)), score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, rank: ranks.get(id)!, isAi: id < 0, aiLevel: room.players.get(id)!.aiLevel ?? null }))
       this.broadcastToUser(uid, 'match_end_4p', { matchId, myRank, won: myRank === 1, forfeit: forfeitUserId === uid, forfeitReason: forfeitUserId === uid ? forfeitReason : null, my: myStats, ranks: allRanks, winnerUserId: winnerId })
     }
     for (const uid of ids) if (uid > 0) this.playerMatch.delete(uid)
@@ -880,7 +879,6 @@ export class MatchService implements OnModuleDestroy {
     if (isAi === '1') {
       const sess = await this.redis.hgetall(`match_session:${sid}`)
       const score = parseInt(sess.score || '0', 10)
-      const maxCombo = parseInt(sess.maxCombo || '0', 10)
       const foundWords = await this.redis.smembers(`match_session:${sid}:found`)
       const rarityEntries = sess.potentialWordsWithRarity
         ? (JSON.parse(sess.potentialWordsWithRarity) as Array<{ word: string; rarity: string }>)
@@ -890,7 +888,7 @@ export class MatchService implements OnModuleDestroy {
         const rarity = rarityMap.get(word)
         return rarity === 'idiom' || rarity === 'rare'
       }).length
-      return { score, rareCount, maxCombo, foundWords: [] }
+      return { score, rareCount, foundWords: [] }
     }
     const res = await this.gameService.endGame(userId, sid)
     const rareCount = res.foundWords.filter(
@@ -899,7 +897,6 @@ export class MatchService implements OnModuleDestroy {
     return {
       score: res.score,
       rareCount,
-      maxCombo: res.maxCombo,
       foundWords: res.foundWords,
     }
   }

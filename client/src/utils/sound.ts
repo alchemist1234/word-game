@@ -85,9 +85,3 @@ export function playIdiom(): void {
 export function playFail(): void {
   tone(110, 0.12, 'square', 0.12)
 }
-
-/** 连击递进音阶（频率随连击数升高） */
-export function playCombo(combo: number): void {
-  const freq = 440 + Math.min(combo, 10) * 55
-  tone(freq, 0.15, 'sine', 0.25)
-}

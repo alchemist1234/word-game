@@ -10,11 +10,9 @@ local endLockKey = KEYS[3]
 local word = ARGV[1]
 local baseScore = tonumber(ARGV[2])
 local now = tonumber(ARGV[3])
-local comboWindow = tonumber(ARGV[4])
-local maxCombo = tonumber(ARGV[5])
-local potentialCount = tonumber(ARGV[6])
-local deadlineAt = tonumber(ARGV[7])
-local sessionTtl = tonumber(ARGV[8])
+local potentialCount = tonumber(ARGV[4])
+local deadlineAt = tonumber(ARGV[5])
+local sessionTtl = tonumber(ARGV[6])
 
 if redis.call('EXISTS', endLockKey) == 1 then
   return {'settling'}
@@ -47,44 +45,17 @@ if redis.call('SISMEMBER', foundKey, word) == 1 then
   return {'duplicate'}
 end
 
-local lastWordAt = tonumber(fields['lastWordAt']) or 0
-local combo = 0
-if lastWordAt > 0 and now - lastWordAt <= comboWindow then
-  combo = (tonumber(fields['combo']) or 0) + 1
-  if combo > maxCombo then
-    combo = maxCombo
-  end
-end
-
-local comboBonus = 0
-if combo >= 9 then
-  comboBonus = 3
-elseif combo >= 6 then
-  comboBonus = 2
-elseif combo >= 3 then
-  comboBonus = 1
-end
-
-local delta = baseScore + comboBonus
+local delta = baseScore
 if fields['nextDouble'] == '1' then
   delta = delta * 2
 end
 
 local currentScore = tonumber(fields['score']) or 0
-local currentComboScore = tonumber(fields['comboScore']) or 0
 local newScore = currentScore + delta
-local newMaxCombo = tonumber(fields['maxCombo']) or 0
-if combo > newMaxCombo then
-  newMaxCombo = combo
-end
 
 redis.call('SADD', foundKey, word)
 redis.call('HSET', sessionKey,
-  'score', tostring(newScore),
-  'comboScore', tostring(currentComboScore + comboBonus),
-  'combo', tostring(combo),
-  'maxCombo', tostring(newMaxCombo),
-  'lastWordAt', tostring(now)
+  'score', tostring(newScore)
 )
 if fields['nextDouble'] == '1' then
   redis.call('HSET', sessionKey, 'nextDouble', '0')
@@ -117,8 +88,6 @@ return {
   'ok',
   tostring(delta),
   tostring(totalScore),
-  tostring(combo),
-  tostring(comboBonus),
   tostring(foundCount),
   tostring(perfect),
   tostring(perfectBonus),

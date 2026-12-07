@@ -23,21 +23,10 @@ const RARITY_MULT: Record<Rarity, number> = {
   idiom: 2.5,
 }
 
-/** 计分：字数基础分 × 稀有度系数，四舍五入（对齐 GDD §2.4）连击奖励单独加 */
+/** 计分：字数基础分 × 稀有度系数，四舍五入（对齐 GDD §2.4） */
 export function calcScore(length: number, rarity: Rarity): number {
   const base = BASE_SCORE[length] ?? 35
   return Math.round(base * RARITY_MULT[rarity])
-}
-
-/**
- * 连击固定加分（替代倍率，避免找词顺序影响总分）：
- * 3-5 连击每次 +1，6-8 连击每次 +2，9+ 连击每次 +3
- */
-export function calcComboBonus(combo: number): number {
-  if (combo >= 9) return 3
-  if (combo >= 6) return 2
-  if (combo >= 3) return 1
-  return 0
 }
 
 /** 判定两格是否 8 向相邻（与 grid-gen 的 DIRS 一致） */

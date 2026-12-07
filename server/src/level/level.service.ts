@@ -17,26 +17,25 @@ import { AchievementService } from '../achievement/achievement.service'
 import { DictionaryService } from '../dictionary/dictionary.service'
 import { generateGrid } from '../grid-gen/grid-gen'
 import { v4 as uuidv4 } from 'uuid'
-import { calcScore } from '../game/check'
-import type { Rarity } from '../grid-gen/types'
+import type { GeneratedGrid } from '../grid-gen/types'
 import levelsConfig from './levels.json'
 import { ConfigRuntimeService } from '../config/config-runtime.service'
-
-interface LevelConfig {
-  id: string
-  chapter: number
-  level: number
-  title: string
-  size: number
-  difficulty: string
-  objective: { type: string; target?: number; score?: number; char?: string }
-  stars: number[]
-  duration: number
-  boss?: boolean
-}
+import {
+  buildGridOptions,
+  computeCapacity,
+} from './level-rules'
+import type { LevelConfig } from './level-types'
+import {
+  resolveStarThresholds,
+  scaleStarsForMercy,
+  starsFor,
+  type StarThresholds,
+} from './star-thresholds'
 
 const DEFAULT_LEVELS = levelsConfig as LevelConfig[]
 const FIRST_CLEAR_COINS_PER_STAR = 20
+const MERCY_FAILURE_THRESHOLD = 3
+const MERCY_FAILURE_TTL_SECONDS = 7 * 24 * 3600
 const CHAPTER_TITLES: Record<number, string> = {
   1: '初识字海',
   2: '春夏秋冬',
@@ -132,7 +131,7 @@ export class LevelService {
     return (progressMap.get(prev.id)?.stars ?? 0) >= 1
   }
 
-  /** 开始关卡：取网格 + 会话加 levelId/objective */
+  /** 开始关卡：生成满足星级容量的棋盘 + 会话加 levelId/objective/starThresholds */
   async startLevel(
     userId: number,
     levelId: string,
@@ -143,6 +142,10 @@ export class LevelService {
     duration: number
     objective: LevelConfig['objective']
     stars: number[]
+    starThresholds: StarThresholds
+    capacity: number
+    adjusted: boolean
+    mercy: boolean
     title: string
     boss: boolean
   }> {
@@ -169,71 +172,41 @@ export class LevelService {
     }
     await this.economyService.consumeStamina(userId, 1)
     try {
-      // specificWord 关保底：内存生成多张取最优，不消耗网格池（全清可3星），最多8次
-    if (cfg.objective.type === 'specificWord' && cfg.objective.char) {
-      const goal = cfg.objective.target ?? 0
-      const [, , s3] = this.calcThresholds(goal)
-      const maxAttempts = 8
-      const { words, trie } = await this.dictionaryService.loadAll()
-      let best: {
-        grid: string[][]
-        targetWords: string[]
-        potentialWords: string[]
-        potentialCount: number
-        size: number
-        count: number
-      } | null = null
-      for (let i = 0; i < maxAttempts; i++) {
-        const g = generateGrid(cfg.difficulty, words, trie)
-        const count = g.potentialWords.filter((w) => w.includes(cfg.objective.char!)).length
-        if (!best || count > best.count) {
-          best = { ...g, count }
-        }
-        if (count >= s3) break
+      const failures = await this.getLevelFailures(userId, cfg.id)
+      const mercy = failures >= MERCY_FAILURE_THRESHOLD
+      const baseStars = mercy ? scaleStarsForMercy(cfg.stars) : cfg.stars
+      const { raw, capacity } = await this.buildLevelGrid(cfg)
+      const resolved = resolveStarThresholds(baseStars, capacity)
+      if (!resolved) {
+        throw new BadRequestException('本关棋盘容量不足，请稍后重试')
       }
-      if (best) {
-        const raw = {
-          id: `level-${cfg.id}-${uuidv4()}`,
-          grid: best.grid,
-          targetWords: best.targetWords,
-          potentialWords: best.potentialWords,
-          potentialCount: best.potentialCount,
-          size: best.size,
-        }
-        const sess = await this.gameService.createSessionFromRaw(raw, userId, cfg.duration)
-        await this.redis.hset(`match_session:${sess.matchSessionId}`, {
-          levelId,
-          objective: JSON.stringify(cfg.objective),
-          isLevelMode: '1',
-        })
-        return {
-          matchSessionId: sess.matchSessionId,
-          grid: sess.grid,
-          size: sess.size,
-          duration: cfg.duration,
-          objective: cfg.objective,
-          stars: cfg.stars,
-          title: cfg.title,
-          boss: !!cfg.boss,
-        }
+      const sess = await this.gameService.createSessionFromRaw(
+        raw,
+        userId,
+        cfg.duration,
+      )
+      await this.redis.hset(`match_session:${sess.matchSessionId}`, {
+        levelId,
+        objective: JSON.stringify(cfg.objective),
+        isLevelMode: '1',
+        starThresholds: JSON.stringify(resolved.thresholds),
+        levelCapacity: capacity.toString(),
+        levelAdjusted: resolved.adjusted ? '1' : '0',
+      })
+      return {
+        matchSessionId: sess.matchSessionId,
+        grid: sess.grid,
+        size: sess.size,
+        duration: cfg.duration,
+        objective: cfg.objective,
+        stars: cfg.stars,
+        starThresholds: resolved.thresholds,
+        capacity,
+        adjusted: resolved.adjusted,
+        mercy,
+        title: cfg.title,
+        boss: !!cfg.boss,
       }
-    }
-    const gridRes = await this.gameService.getGrid(cfg.difficulty, userId, cfg.duration)
-    await this.redis.hset(`match_session:${gridRes.matchSessionId}`, {
-      levelId,
-      objective: JSON.stringify(cfg.objective),
-      isLevelMode: '1',
-    })
-    return {
-      matchSessionId: gridRes.matchSessionId,
-      grid: gridRes.grid,
-      size: gridRes.size,
-      duration: cfg.duration,
-      objective: cfg.objective,
-      stars: cfg.stars,
-      title: cfg.title,
-      boss: !!cfg.boss,
-    }
     } catch (error) {
       // 建局失败不吞掉体力，避免用户为系统故障付费。
       await this.economyService.addStamina(userId, 1).catch((refundError: unknown) => {
@@ -243,14 +216,73 @@ export class LevelService {
     }
   }
 
+  /**
+   * 生成满足硬约束与星级容量的棋盘；
+   * 优先使用内存生成，避免网格池里的旧棋盘容量不足。
+   */
+  private async buildLevelGrid(cfg: LevelConfig): Promise<{
+    raw: {
+      id: string
+      grid: string[][]
+      targetWords: string[]
+      potentialWords: string[]
+      potentialCount: number
+      size: number
+    }
+    capacity: number
+  }> {
+    const { words, trie } = await this.dictionaryService.loadAll()
+    const options = buildGridOptions(cfg)
+    const attempts =
+      cfg.objective.type === 'specificWord'
+        ? 8
+        : cfg.objective.type === 'idiom'
+          ? 4
+          : 2
+    let best: { generated: GeneratedGrid; capacity: number } | null = null
+    for (let i = 0; i < attempts; i++) {
+      let generated: GeneratedGrid
+      try {
+        generated = generateGrid(cfg.difficulty, words, trie, undefined, options)
+      } catch (error) {
+        this.logger.warn(
+          `level ${cfg.id} grid generation failed: ${(error as Error).message}`,
+        )
+        continue
+      }
+      const capacity = computeCapacity(
+        cfg.objective,
+        generated.potentialWords,
+        (word) => this.dictionaryService.findByWord(word),
+      )
+      if (!best || capacity > best.capacity) {
+        best = { generated, capacity }
+      }
+      if (capacity >= cfg.stars[2]) break
+    }
+    if (!best) {
+      throw new BadRequestException('本关暂无可用棋盘，请稍后重试')
+    }
+    const generated = best.generated
+    return {
+      raw: {
+        id: `level-${cfg.id}-${uuidv4()}`,
+        grid: generated.grid,
+        targetWords: generated.targetWords,
+        potentialWords: generated.potentialWords,
+        potentialCount: generated.potentialCount,
+        size: generated.size,
+      },
+      capacity: best.capacity,
+    }
+  }
+
   /** 提交关卡：结算 + 星级 + 进度 */
   async submitLevel(
     userId: number,
     matchSessionId: string,
   ): Promise<{
     score: number
-    comboScore: number
-    maxCombo: number
     potentialCount: number
     foundWords: Array<{ word: string; score: number; rarity: string }>
     unfoundWords: Array<{ word: string; rarity: string }>
@@ -277,9 +309,9 @@ export class LevelService {
 
     const result = await this.gameService.endGame(userId, matchSessionId)
     const actualValue = this.calcActualValue(cfg.objective, result)
-    const goal = this.calcGoalValue(cfg.objective)
-    const maxAchievable = this.calcMaxAchievable(cfg.objective, session)
-    const stars = this.calcStars(actualValue, goal, maxAchievable)
+    const thresholds = this.readStarThresholds(session, cfg)
+    const stars = starsFor(actualValue, thresholds)
+    await this.recordLevelResult(userId, cfg.id, stars)
     let firstClear = false
     let rewardCoins = 0
 
@@ -306,7 +338,6 @@ export class LevelService {
       if (stars >= 1) {
         await this.achievementService.check(userId, 'level_complete', { levelId: cfg.id })
       }
-      await this.achievementService.check(userId, 'maxCombo', { maxCombo: result.maxCombo })
       if (result.foundWords.some((w) => w.rarity === 'idiom')) {
         await this.achievementService.check(userId, 'word_found', { rarity: 'idiom' })
       }
@@ -335,8 +366,6 @@ export class LevelService {
 
     return {
       score: result.score,
-      comboScore: result.comboScore,
-      maxCombo: result.maxCombo,
       potentialCount: result.potentialCount,
       perfect: result.perfect,
       perfectBonus: result.perfectBonus,
@@ -374,91 +403,78 @@ export class LevelService {
     }
   }
 
-  /** 星级目标值：分数/词数/成语数目标；限时关看目标分数（不看秒数） */
-  private calcGoalValue(objective: LevelConfig['objective']): number {
-    if (objective.type === 'timeLimit') return objective.score ?? 0
-    return objective.target ?? 0
+  private levelFailureKey(userId: number, levelId: string): string {
+    return `level:fail:${userId}:${levelId}`
   }
 
-  /**
-   * 动态星级：1星=目标×0.5（接近完成即有星），2星=达成目标，3星=目标×1.5（超额）
-   * 修复"找到接近目标却 0 星"的不合理体验
-   * 全清必3星：用本局最大可达成数对阈值封顶，actual==max时必>=s3_eff
-   */
-  private calcThresholds(goal: number): [number, number, number] {
-    const s1 = Math.max(1, Math.round(goal * 0.5))
-    const s2 = Math.max(1, goal)
-    const s3 = Math.max(s2 + 1, Math.round(goal * 1.5))
-    return [s1, s2, s3]
-  }
-
-  private countCharInSession(session: Record<string, string>, char: string): number {
-    if (!session?.potentialWords) return 0
+  private async getLevelFailures(userId: number, levelId: string): Promise<number> {
     try {
-      const potential = JSON.parse(session.potentialWords) as string[]
-      return potential.filter((w) => w.includes(char)).length
-    } catch {
+      const raw = await this.redis.get(this.levelFailureKey(userId, levelId))
+      const count = Number(raw)
+      return Number.isFinite(count) && count > 0 ? count : 0
+    } catch (error) {
+      this.logger.warn(
+        `level failure counter read failed: ${(error as Error).message}`,
+      )
       return 0
     }
   }
 
-  private calcMaxAchievable(
-    objective: LevelConfig['objective'],
-    session: Record<string, string>,
-  ): number {
-    let potential: string[] = []
+  /** 0★ 累计，≥1★ 清零；Redis 故障只降级为无连败保护，不影响结算。 */
+  private async recordLevelResult(
+    userId: number,
+    levelId: string,
+    stars: number,
+  ): Promise<void> {
+    const key = this.levelFailureKey(userId, levelId)
     try {
-      potential = session?.potentialWords ? (JSON.parse(session.potentialWords) as string[]) : []
-    } catch {
-      potential = []
-    }
-    let withRarity: Array<{ word: string; rarity: string; length: number }> = []
-    try {
-      withRarity = session?.potentialWordsWithRarity
-        ? (JSON.parse(session.potentialWordsWithRarity) as Array<{
-            word: string
-            rarity: string
-            length: number
-          }>)
-        : []
-    } catch {
-      withRarity = []
-    }
-    switch (objective.type) {
-      case 'specificWord':
-        return potential.filter((w) => w.includes(objective.char ?? '')).length
-      case 'wordCount':
-        return potential.length
-      case 'idiom':
-        if (withRarity.length > 0) return withRarity.filter((p) => p.rarity === 'idiom').length
-        return 0
-      case 'score':
-      case 'timeLimit':
-        if (withRarity.length > 0) {
-          return withRarity.reduce(
-            (sum, p) => sum + calcScore(p.length, p.rarity as Rarity),
-            0,
-          )
-        }
-        return potential.length * 2
-      default:
-        return potential.length
+      if (stars >= 1) {
+        await this.redis.del(key)
+        return
+      }
+      const count = await this.redis.incr(key)
+      if (count === 1) {
+        await this.redis.expire(key, MERCY_FAILURE_TTL_SECONDS)
+      }
+    } catch (error) {
+      this.logger.warn(
+        `level failure counter update failed: ${(error as Error).message}`,
+      )
     }
   }
 
-  private calcStars(actualValue: number, goal: number, maxAchievable?: number): number {
-    if (goal <= 0) return actualValue > 0 ? 1 : 0
-    let [s1, s2, s3] = this.calcThresholds(goal)
-    if (maxAchievable !== undefined) {
-      if (maxAchievable <= 0) return 0
-      s1 = Math.min(s1, maxAchievable)
-      s2 = Math.min(s2, maxAchievable)
-      s3 = Math.min(s3, maxAchievable)
+  /** 读开局时锁定的星级阈值；旧会话没有该字段时回退到配置。 */
+  private readStarThresholds(
+    session: Record<string, string>,
+    cfg: LevelConfig,
+  ): StarThresholds {
+    const raw = session.starThresholds
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as unknown
+        if (Array.isArray(parsed) && parsed.length === 3) {
+          const [s1, s2, s3] = parsed
+          if (
+            typeof s1 === 'number' &&
+            Number.isFinite(s1) &&
+            typeof s2 === 'number' &&
+            Number.isFinite(s2) &&
+            typeof s3 === 'number' &&
+            Number.isFinite(s3) &&
+            s1 > 0 &&
+            s1 < s2 &&
+            s2 < s3
+          ) {
+            return [s1, s2, s3]
+          }
+        }
+      } catch (error) {
+        this.logger.warn(
+          `invalid starThresholds for ${cfg.id}: ${(error as Error).message}`,
+        )
+      }
     }
-    if (actualValue >= s3) return 3
-    if (actualValue >= s2) return 2
-    if (actualValue >= s1) return 1
-    return 0
+    return [cfg.stars[0], cfg.stars[1], cfg.stars[2]]
   }
 
   private async upsertProgress(

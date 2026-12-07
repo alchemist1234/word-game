@@ -346,7 +346,6 @@ export class ItemService {
       const fields = {
         freezeUntil: session.freezeUntil ?? '',
         deadlineAt: session.deadlineAt ?? '',
-        lastWordAt: session.lastWordAt ?? '',
       }
       return {
         fields,
@@ -505,14 +504,9 @@ export class ItemService {
           10,
         )
         const deadlineBase = currentDeadline > now ? currentDeadline : now
-        const lastWordAt = parseInt(session.lastWordAt || '0', 10)
         const updates: Record<string, string> = {
           freezeUntil: freezeUntil.toString(),
           deadlineAt: (deadlineBase + seconds * 1000).toString(),
-        }
-        // 冻结期间连击计时也暂停：延长 lastWordAt 使 combo 窗口不受冻结消耗
-        if (lastWordAt > 0) {
-          updates.lastWordAt = (lastWordAt + seconds * 1000).toString()
         }
         await this.redis.hset(`match_session:${matchSessionId}`, updates)
         return { freezeUntil, seconds }

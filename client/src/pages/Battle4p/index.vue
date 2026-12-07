@@ -4,7 +4,8 @@ import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
-import { foundCellSet, sortByRarity } from '../../core/rarity'
+import { sortByRarity } from '../../core/rarity'
+import { formatFailureNotice, isDuplicateFailure } from '../../core/failureNotice'
 import { abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
@@ -59,8 +60,9 @@ function onSubmit() { store.submitSelection() }
 function onClear() { store.clearSelection() }
 
 const grid = computed(() => store.grid)
-const foundCells = computed(() => foundCellSet(store.foundWords))
 const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
+const failureText = computed(() => formatFailureNotice(store.failureNotice))
+const isDuplicateNotice = computed(() => isDuplicateFailure(store.failureNotice))
 
 const myScore = computed(() => store.score)
 const players = computed(() => store.battle4pPlayers)
@@ -70,7 +72,7 @@ const remainingText = computed(() => {
   return `${m}:${s.toString().padStart(2, '0')}`
 })
 
-const { comboBarWidth, failFlash } = useBattleFeedback()
+const { failFlash } = useBattleFeedback()
 
 const end = computed(() => store.battle4pEnd)
 
@@ -114,7 +116,7 @@ onBackPress(() => {
     <view v-if="queuing && phase === 'idle'" class="queuing">
       <view class="queuing-title">4人混战匹配中...</view>
       <view class="queuing-anim"><text class="queuing-dot">●</text><text class="queuing-dot">●</text><text class="queuing-dot">●</text></view>
-      <view class="queue-tip">已等待 {{ queueSeconds }}s · 30秒内未满4人将由AI补位</view>
+      <view class="queue-tip">已等待 {{ queueSeconds }}s</view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view class="cancel-btn" @tap="onCancel">取消匹配</view>
     </view>
@@ -140,18 +142,14 @@ onBackPress(() => {
         <view class="timer-4p">{{ remainingText }}</view>
       </view>
 
-      <view class="combo-bar" :class="{ 'combo-idle': store.combo === 0 }">
-        <text v-if="store.combo > 0" class="combo-text">连击 ×{{ store.combo }}<text v-if="store.comboBonus > 0" class="combo-mult">（本次 +{{ store.comboBonus }}分）</text></text>
-        <view class="combo-track"><view class="combo-fill" :style="{ width: comboBarWidth }" /></view>
-      </view>
-
       <view class="current-word">
         <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
+        <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
         <text v-else class="word-placeholder">滑动连接相邻汉字</text>
       </view>
 
       <view class="board-wrap">
-        <GridBoard v-if="grid.length>0" :grid="grid" :selected-cells="store.selectedCells" :found-cells="foundCells" @select="onSelect" @retreat="onRetreat" @submit="onSubmit" @clear="onClear" />
+        <GridBoard v-if="grid.length>0" :grid="grid" :selected-cells="store.selectedCells" :failed-cells="store.failedCells" :failed-kind="isDuplicateNotice ? 'duplicate' : 'error'" @select="onSelect" @retreat="onRetreat" @submit="onSubmit" @clear="onClear" />
       </view>
 
       <view class="found-words">
@@ -196,14 +194,10 @@ onBackPress(() => {
 .side-score-4p{font-size:32rpx;font-weight:bold;color:#3a2e2e}
 .side-rank-4p{font-size:18rpx;color:#e67e22}
 .timer-4p{width:100%;text-align:center;font-size:30rpx;font-weight:bold;color:#d94a4a;margin-top:8rpx}
-.combo-bar{width:100%;height:52rpx;margin-bottom:8rpx;overflow:hidden}
-.combo-idle{visibility:hidden}
-.combo-text{display:block;font-size:26rpx;line-height:34rpx;color:#d97a1e;font-weight:bold}
-.combo-mult{font-size:22rpx;color:#d97a1e}
-.combo-track{height:10rpx;background:#e8e0d0;border-radius:5rpx;margin-top:6rpx;overflow:hidden}
-.combo-fill{height:100%;background:linear-gradient(90deg,#d97a1e,#f0a030);border-radius:5rpx;transition:width 0.1s linear}
 .current-word{height:72rpx;display:flex;align-items:center;justify-content:center;margin:16rpx 0}
 .word-text{font-size:40rpx;font-weight:bold;color:#3a2e2e;letter-spacing:8rpx}
+.word-error{font-size:30rpx;letter-spacing:2rpx;color:#d94a4a}
+.word-duplicate{font-size:30rpx;letter-spacing:2rpx;color:#3f8f5a}
 .word-placeholder{font-size:28rpx;color:#b0a090}
 .board-wrap{width:var(--content-width);height:var(--content-width);align-self:center;display:flex;justify-content:center;align-items:center}
 .found-words{width:var(--content-width);max-height:150rpx;margin-top:16rpx;align-self:center;display:flex;flex-wrap:wrap;align-content:flex-start;overflow-y:auto}

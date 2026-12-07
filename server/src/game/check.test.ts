@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals'
-import { calcScore, calcComboBonus, isAdjacent, validatePath, hasDuplicateCell } from './check'
+import { calcScore, isAdjacent, validatePath, hasDuplicateCell } from './check'
 import type { CellPos, Rarity } from '../grid-gen/types'
 
 // 对齐 GDD §2.4.4 计分用例
@@ -21,34 +21,6 @@ describe('calcScore', () => {
   })
   it('5字一般 = 26 (round 20*1.3)', () => {
     expect(calcScore(5, 'normal')).toBe(26)
-  })
-})
-
-// 连击固定加分（替代倍率：3-5 +1 / 6-8 +2 / 9+ +3，避免顺序影响总分）
-describe('calcComboBonus', () => {
-  it('combo 0-2 无奖励', () => {
-    expect(calcComboBonus(0)).toBe(0)
-    expect(calcComboBonus(1)).toBe(0)
-    expect(calcComboBonus(2)).toBe(0)
-  })
-  it('combo 3-5 每次 +1', () => {
-    expect(calcComboBonus(3)).toBe(1)
-    expect(calcComboBonus(4)).toBe(1)
-    expect(calcComboBonus(5)).toBe(1)
-  })
-  it('combo 6-8 每次 +2', () => {
-    expect(calcComboBonus(6)).toBe(2)
-    expect(calcComboBonus(7)).toBe(2)
-    expect(calcComboBonus(8)).toBe(2)
-  })
-  it('combo 9+ 每次 +3', () => {
-    expect(calcComboBonus(9)).toBe(3)
-    expect(calcComboBonus(10)).toBe(3)
-    expect(calcComboBonus(15)).toBe(3)
-  })
-  it('基础计分 + 连击奖励（顺序无关性示例）', () => {
-    expect(calcScore(2, 'common') + calcComboBonus(4)).toBe(3) // 2 + 1
-    expect(calcScore(4, 'idiom') + calcComboBonus(7)).toBe(27) // 25 + 2
   })
 })
 

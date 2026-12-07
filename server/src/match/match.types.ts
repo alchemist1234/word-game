@@ -38,7 +38,6 @@ export interface MatchRoom {
     Array<{ word: string; rarity: string; length: number; score: number }>
   >
   aiIndices: Map<number, number>
-  aiCombo: Map<number, number>
 }
 
 export interface QueueStatusResult {

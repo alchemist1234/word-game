@@ -7,9 +7,7 @@ import type { UserEntity } from '../user/user.entity'
 import { SUBMIT_WORD_SCRIPT } from '../game/redis-scripts'
 import { CANCEL_QUEUE_SCRIPT } from './match.redis'
 import {
-  COMBO_WINDOW_MS,
   MATCH_DURATION,
-  MAX_COMBO,
   QUEUE_STALE_MS,
   SESSION_TTL,
   WS_OPEN,
@@ -178,7 +176,6 @@ export async function broadcastScores(
   const results = await pipe.exec()
   if (!results) return
   const scores = new Map<number, number>()
-  const combos = new Map<number, number>()
   for (let i = 0; i < ids.length; i++) {
     const res = results[i]
     const fallback = room.lastScores.get(ids[i]) ?? 0
@@ -186,12 +183,7 @@ export async function broadcastScores(
       res && !res[0]
         ? parseInt((res[1] as Record<string, string>).score || '0', 10)
         : fallback
-    const combo =
-      res && !res[0]
-        ? parseInt((res[1] as Record<string, string>).combo || '0', 10)
-        : 0
     scores.set(ids[i], score)
-    combos.set(ids[i], combo)
   }
   const deltas = new Map<number, number>()
   for (const uid of ids) {
@@ -206,7 +198,6 @@ export async function broadcastScores(
       const players = ids.map((id) => ({
         userId: id,
         score: scores.get(id) ?? 0,
-        combo: combos.get(id) ?? 0,
         isAi: id < 0,
       }))
       const sorted = [...players].sort((a, b) => b.score - a.score)
@@ -217,7 +208,6 @@ export async function broadcastScores(
       send(uid, 'match_tick_4p', {
         remainingSec: room.remainingSec,
         myScore: scores.get(uid) ?? 0,
-        myCombo: combos.get(uid) ?? 0,
         players,
         ranks,
       })
@@ -243,23 +233,17 @@ export async function broadcastScores(
   const [aId, bId] = ids
   const scoreA = scores.get(aId) ?? 0
   const scoreB = scores.get(bId) ?? 0
-  const comboA = combos.get(aId) ?? 0
-  const comboB = combos.get(bId) ?? 0
   const deltaA = deltas.get(aId) ?? 0
   const deltaB = deltas.get(bId) ?? 0
   send(aId, 'match_tick', {
     remainingSec: room.remainingSec,
     myScore: scoreA,
     opponentScore: scoreB,
-    myCombo: comboA,
-    opponentCombo: comboB,
   })
   send(bId, 'match_tick', {
     remainingSec: room.remainingSec,
     myScore: scoreB,
     opponentScore: scoreA,
-    myCombo: comboB,
-    opponentCombo: comboA,
   })
   if (withDelta) {
     if (deltaB > 0) {
@@ -319,8 +303,6 @@ export function startAiDriving(
         entry.word,
         entry.score.toString(),
         Date.now().toString(),
-        COMBO_WINDOW_MS.toString(),
-        MAX_COMBO.toString(),
         '0',
         '0',
         SESSION_TTL.toString(),

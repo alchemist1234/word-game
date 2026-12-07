@@ -12,6 +12,7 @@ interface LevelConfigForTest {
   stars: number[]
   duration: number
   boss?: boolean
+  theme?: { chars?: string[]; tags?: string[] }
 }
 
 const LEVELS = levelsConfig as LevelConfigForTest[]
@@ -54,32 +55,87 @@ describe('levels.json config', () => {
     }
   })
 
-  it('1-5: specificWord 大 target=3', () => {
-    const lv = findLevel('1-5')
+  it('1-2: specificWord 大 target=2', () => {
+    const lv = findLevel('1-2')
     expect(lv).toBeDefined()
     expect(lv?.objective.type).toBe('specificWord')
     expect(lv?.objective.char).toBe('大')
-    expect(lv?.objective.target).toBe(3)
+    expect(lv?.objective.target).toBe(2)
   })
 
-  it('4-5: score target=70', () => {
-    const lv = findLevel('4-5')
+  it('1-5: Boss 词数 5', () => {
+    const lv = findLevel('1-5')
     expect(lv).toBeDefined()
-    expect(lv?.objective.type).toBe('score')
-    expect(lv?.objective.target).toBe(70)
-  })
-
-  it('5-5: idiom target=5', () => {
-    const lv = findLevel('5-5')
-    expect(lv).toBeDefined()
-    expect(lv?.objective.type).toBe('idiom')
+    expect(lv?.objective.type).toBe('wordCount')
     expect(lv?.objective.target).toBe(5)
   })
 
-  it('6-5: score target=100', () => {
+  it('4-5: specificWord 节 target=3', () => {
+    const lv = findLevel('4-5')
+    expect(lv).toBeDefined()
+    expect(lv?.objective.type).toBe('specificWord')
+    expect(lv?.objective.char).toBe('节')
+    expect(lv?.objective.target).toBe(3)
+  })
+
+  it('5-5: idiom target=4', () => {
+    const lv = findLevel('5-5')
+    expect(lv).toBeDefined()
+    expect(lv?.objective.type).toBe('idiom')
+    expect(lv?.objective.target).toBe(4)
+  })
+
+  it('6-5: score target=75', () => {
     const lv = findLevel('6-5')
     expect(lv).toBeDefined()
     expect(lv?.objective.type).toBe('score')
-    expect(lv?.objective.target).toBe(100)
+    expect(lv?.objective.target).toBe(75)
+  })
+
+  it('第 1–2 章不设成语/限时目标', () => {
+    for (const ch of [1, 2]) {
+      const levels = LEVELS.filter((l) => l.chapter === ch)
+      expect(levels.some((l) => l.objective.type === 'idiom')).toBe(false)
+      expect(levels.some((l) => l.objective.type === 'timeLimit')).toBe(false)
+    }
+  })
+
+  it('第 3 章引入成语，第 4 章引入限时', () => {
+    expect(
+      LEVELS.filter((l) => l.chapter === 3).some(
+        (l) => l.objective.type === 'idiom',
+      ),
+    ).toBe(true)
+    expect(
+      LEVELS.filter((l) => l.chapter === 4).some(
+        (l) => l.objective.type === 'timeLimit',
+      ),
+    ).toBe(true)
+  })
+
+  it('第 2–6 章每关都有主题配置', () => {
+    for (const ch of [2, 3, 4, 5, 6]) {
+      for (const lv of LEVELS.filter((l) => l.chapter === ch)) {
+        expect(lv.theme).toBeDefined()
+        const hasChars = (lv.theme?.chars?.length ?? 0) > 0
+        const hasTags = (lv.theme?.tags?.length ?? 0) > 0
+        expect(hasChars || hasTags).toBe(true)
+      }
+    }
+  })
+
+  it('每关 stars 是严格递增的 1★/2★/3★ 阈值', () => {
+    for (const lv of LEVELS) {
+      expect(lv.stars).toHaveLength(3)
+      expect(lv.stars[0]).toBeLessThan(lv.stars[1])
+      expect(lv.stars[1]).toBeLessThan(lv.stars[2])
+    }
+  })
+
+  it('非限时关的 objective.target 与 2★ 阈值一致', () => {
+    for (const lv of LEVELS) {
+      if (lv.objective.type === 'timeLimit') continue
+      expect(lv.objective.target).toBe(lv.stars[1])
+    }
   })
 })

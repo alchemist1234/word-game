@@ -16,6 +16,7 @@ export class DailyAttemptEntity {
   @Column({ type: 'int' })
   score!: number
 
+  /** 历史字段：连击机制已移除，新数据恒为 0；保留列用于旧数据 */
   @Column({ type: 'int', default: 0 })
   maxCombo!: number
 

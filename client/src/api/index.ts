@@ -109,9 +109,6 @@ export interface SubmitWordResponse {
   score?: number
   rarity?: string
   totalScore?: number
-  combo?: number
-  comboBonus?: number
-  comboRemainingMs?: number
   perfect?: boolean
   perfectBonus?: number
   remainingSec?: number
@@ -120,8 +117,6 @@ export interface SubmitWordResponse {
 
 export interface EndGameResponse {
   score: number
-  comboScore: number
-  maxCombo: number
   potentialCount: number
   perfect: boolean
   perfectBonus: number
@@ -164,6 +159,14 @@ export interface LevelStartResponse {
   duration: number
   objective: { type: string; target?: number; score?: number; char?: string }
   stars: number[]
+  /** 服务端锁定的 [1★,2★,3★] 阈值；旧服务端可能没有 */
+  starThresholds?: number[]
+  /** 本局棋盘对当前目标的可达上限 */
+  capacity?: number
+  /** 3★ 是否因棋盘容量下调 */
+  adjusted?: boolean
+  /** 连败保护（连续 0★ 后目标下调） */
+  mercy?: boolean
   title: string
   boss?: boolean
 }
@@ -317,7 +320,7 @@ export interface ChallengeStartResponse {
 export interface ChallengeSubmitResponse {
   saved: boolean
   beat: boolean
-  my: { score: number; maxCombo: number; foundCount: number; foundWords: Array<{ word: string; score: number; rarity: string }> }
+  my: { score: number; foundCount: number; foundWords: Array<{ word: string; score: number; rarity: string }> }
   challenger: { nickname: string; score: number }
   rank: number
 }
@@ -364,7 +367,6 @@ export interface DailySubmitResponse {
   score: number
   attemptsLeft: number
   myBest: number
-  maxCombo: number
   foundCount: number
   foundWords: Array<{ word: string; score: number; rarity: string }>
 }

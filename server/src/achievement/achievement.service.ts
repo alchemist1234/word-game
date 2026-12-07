@@ -30,9 +30,11 @@ export class AchievementService {
     private readonly configRuntime: ConfigRuntimeService,
   ) {}
 
-  /** 已发布配置优先，未发布时使用文件默认值 */
+  /** 已发布配置优先，未发布时使用文件默认值；兼容旧发布配置中的连击成就。 */
   private get achievements(): AchievementConfig[] {
-    return this.configRuntime.get('achievements', DEFAULT_ACHIEVEMENTS)
+    return this.configRuntime
+      .get('achievements', DEFAULT_ACHIEVEMENTS)
+      .filter((achievement) => achievement.trigger !== 'maxCombo')
   }
 
   getConfig(): AchievementConfig[] {
@@ -94,9 +96,6 @@ export class AchievementService {
           break
         case 'word_found':
           met = payload.rarity === c.rarity
-          break
-        case 'maxCombo':
-          met = (payload.maxCombo as number) >= (c.minCombo as number)
           break
         case 'pokedex': {
           const collected = await this.foundRepo.count({ where: { userId } })

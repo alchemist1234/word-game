@@ -179,6 +179,38 @@ const coveragePercent = computed(() => {
   return Math.round((store.foundWords.length / store.potentialCount) * 100)
 })
 
+// 离下一颗星还差多少：分数/词数/成语/指定字
+const nextGoalText = computed(() => {
+  if (!store.levelMode || store.lastStars >= 3) return ''
+  const thresholds = store.levelStarThresholds
+  const o = store.objective
+  if (!o || thresholds.length !== 3) return ''
+  const next = thresholds[Math.min(store.lastStars, 2)]
+  const targetStar = store.lastStars + 1
+  if (o.type === 'specificWord') {
+    const current = store.foundWords.filter((w) =>
+      w.word.includes(o.char ?? ''),
+    ).length
+    const gap = next - current
+    return gap > 0
+      ? `再找到 ${gap} 个含“${o.char ?? ''}”的词可升 ${targetStar}★`
+      : ''
+  }
+  if (o.type === 'wordCount') {
+    const gap = next - store.foundWords.length
+    return gap > 0 ? `再找到 ${gap} 个词可升 ${targetStar}★` : ''
+  }
+  if (o.type === 'idiom') {
+    const gap = next - idiomCount.value
+    return gap > 0 ? `再找到 ${gap} 个成语可升 ${targetStar}★` : ''
+  }
+  if (o.type === 'score' || o.type === 'timeLimit') {
+    const gap = next - store.score
+    return gap > 0 ? `再得 ${gap} 分可升 ${targetStar}★` : ''
+  }
+  return ''
+})
+
 function playAgain() {
   if (store.levelMode && store.levelId) {
     store.startLevel(store.levelId)
@@ -244,11 +276,10 @@ function goDaily() {
     <view class="stats">
       <text class="stat">找到 {{ store.foundWords.length }} 个词</text>
       <text class="stat">含 {{ idiomCount }} 个成语</text>
-      <text class="stat">最高连击 ×{{ store.maxCombo }}</text>
     </view>
 
-    <view v-if="store.comboScore > 0" class="combo-score">
-      <text>连击得分 +{{ store.comboScore }}</text>
+    <view v-if="nextGoalText" class="next-goal">
+      <text>{{ nextGoalText }}</text>
     </view>
 
     <view v-if="coveragePercent !== null" class="coverage">
@@ -461,11 +492,18 @@ function goDaily() {
   font-size: 26rpx;
   color: #6a5a4a;
 }
-.combo-score {
-  font-size: 26rpx;
-  color: #d97a1e;
+.next-goal {
+  width: 100%;
+  margin-bottom: 12rpx;
+  padding: 10rpx 16rpx;
+  border: 1rpx solid #4a90d9;
+  border-radius: 8rpx;
+  background: #eef5ff;
+}
+.next-goal text {
+  font-size: 24rpx;
+  color: #2a70b9;
   font-weight: bold;
-  margin-bottom: 16rpx;
 }
 .coverage {
   width: 100%;

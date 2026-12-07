@@ -1,4 +1,4 @@
-import type { CellPos, DictWord, GeneratedGrid } from './types'
+import type { CellPos, DictWord, GeneratedGrid, Rarity } from './types'
 import { DIFFICULTIES } from './types'
 import type { Trie } from './trie'
 import { computePotential } from './potential'
@@ -28,6 +28,22 @@ const DIRS: ReadonlyArray<readonly [number, number]> = [
   [0, -1], [0, 1],
   [1, -1], [1, 0], [1, 1],
 ]
+
+/** 关卡生成约束：默认不启用，普通每日/对战生成不受影响。 */
+export interface GridOptions {
+  /** specificWord：目标字必须出现在棋盘上 */
+  requiredChar?: string
+  /** 至少放几个含目标字的目标词 */
+  minCharWords?: number
+  /** 至少放几个成语（rarity=idiom） */
+  minIdioms?: number
+  /** 主题字（软约束：候选词优先含这些字） */
+  themeChars?: readonly string[]
+  /** 主题标签（软约束） */
+  themeTags?: readonly string[]
+  /** 词数关：潜在词池至少多少个 */
+  minWords?: number
+}
 
 function makeEmpty(size: number): (string | null)[][] {
   return Array.from({ length: size }, () =>
@@ -126,36 +142,115 @@ function sample<T>(items: readonly T[], count: number): T[] {
   return [...picked].map((index) => items[index])
 }
 
-/** 按难度选候选词：idiomRatio 控制成语占比 */
+/** 按难度选候选词：先满足指定字/成语/主题硬约束，再用通用词补足。 */
 function pickCandidates(
-  short: readonly DictWord[],
-  idioms: readonly DictWord[],
+  pools: CandidatePools,
   count: number,
   idiomRatio: number,
+  options: GridOptions,
 ): DictWord[] {
-  const idiomCount = Math.max(1, Math.round(count * idiomRatio))
   const picked: DictWord[] = []
-  picked.push(...sample(short, Math.max(0, count - idiomCount)))
-  picked.push(...sample(idioms, idiomCount))
-  return shuffle(picked)
+  const seen = new Set<string>()
+  const add = (word: DictWord): void => {
+    if (picked.length >= count || seen.has(word.word)) return
+    seen.add(word.word)
+    picked.push(word)
+  }
+  const addMany = (words: readonly DictWord[]): void => {
+    for (const word of words) add(word)
+  }
+
+  if (options.requiredChar) {
+    addMany(sample(pools.char, Math.min(options.minCharWords ?? 0, count)))
+  }
+  const minIdioms = options.minIdioms ?? 0
+  if (pools.theme.length > 0) {
+    // 主题词先放，但给成语配额留位置（典故章节的主题词大多本身就是成语）。
+    const available = Math.max(0, count - picked.length - minIdioms)
+    const themeQuota = Math.min(
+      available,
+      pools.theme.length >= count * 5 ? count : Math.floor(count / 2),
+    )
+    addMany(sample(pools.theme, themeQuota))
+  }
+  if (minIdioms > 0) {
+    addMany(sample(pools.idioms, Math.min(minIdioms, count - picked.length)))
+  }
+
+  const remaining = count - picked.length
+  const fourTarget = Math.max(0, Math.round(remaining * idiomRatio))
+  addMany(sample(pools.fourChar, fourTarget))
+  addMany(sample(pools.short, count - picked.length))
+  if (picked.length < count) {
+    for (const word of pools.all) {
+      if (picked.length >= count) break
+      add(word)
+    }
+  }
+  // 有硬约束时保留“约束词优先放置”的顺序；普通生成保持随机。
+  return options.requiredChar || (options.minIdioms ?? 0) > 0 || pools.theme.length > 0
+    ? picked
+    : shuffle(picked)
+}
+
+interface CandidatePools {
+  all: readonly DictWord[]
+  short: readonly DictWord[]
+  fourChar: readonly DictWord[]
+  idioms: readonly DictWord[]
+  theme: readonly DictWord[]
+  char: readonly DictWord[]
+}
+
+function matchesTheme(
+  word: DictWord,
+  chars: readonly string[],
+  tags: readonly string[],
+): boolean {
+  if (chars.some((char) => word.word.includes(char))) return true
+  return tags.some((tag) => word.tags?.includes(tag) ?? false)
+}
+
+function buildPools(
+  dictionary: readonly DictWord[],
+  options: GridOptions,
+): CandidatePools {
+  const short = dictionary.filter((w) => w.length <= 3)
+  const fourChar = dictionary.filter((w) => w.length === 4)
+  const idioms = dictionary.filter((w) => w.rarity === 'idiom')
+  const themeChars = options.themeChars ?? []
+  const themeTags = options.themeTags ?? []
+  const theme =
+    themeChars.length === 0 && themeTags.length === 0
+      ? []
+      : dictionary.filter((w) => matchesTheme(w, themeChars, themeTags))
+  let char: readonly DictWord[] = []
+  const requiredChar = options.requiredChar
+  if (requiredChar) {
+    const allWithChar = dictionary.filter((w) => w.word.includes(requiredChar))
+    const shortWithChar = allWithChar.filter((w) => w.length <= 3)
+    char = shortWithChar.length >= 8 ? shortWithChar : allWithChar
+  }
+  return { all: dictionary, short, fourChar, idioms, theme, char }
 }
 
 /**
- * 单轮生成：保证至少 minTarget 个目标词可连，返回 GeneratedGrid（含潜在词池）
- * 失败（目标词未放满）返回 null
+ * 单轮生成：保证至少 minTarget 个目标词可连，并满足硬约束。
+ * 失败（目标词未放满 / 指定字/成语配额不足 / 词数不足）返回 null。
  */
 function tryGenerateOnce(
   size: number,
   minTarget: number,
   candidateCount: number,
   idiomRatio: number,
-  short: readonly DictWord[],
-  idioms: readonly DictWord[],
+  pools: CandidatePools,
+  rarityMap: ReadonlyMap<string, Rarity>,
   trie: Trie,
+  options: GridOptions,
 ): GeneratedGrid | null {
   const grid = makeEmpty(size)
   const placed: string[] = []
-  const candidates = pickCandidates(short, idioms, candidateCount, idiomRatio)
+  const candidates = pickCandidates(pools, candidateCount, idiomRatio, options)
 
   for (const w of candidates) {
     if (placed.length >= candidateCount) break
@@ -167,6 +262,18 @@ function tryGenerateOnce(
   }
 
   if (placed.length < minTarget) return null
+  const requiredChar = options.requiredChar
+  const minCharWords = options.minCharWords ?? 0
+  if (requiredChar && minCharWords > 0) {
+    const count = placed.filter((word) => word.includes(requiredChar)).length
+    if (count < minCharWords) return null
+  }
+  const minIdioms = options.minIdioms ?? 0
+  if (minIdioms > 0) {
+    const count = placed.filter((word) => rarityMap.get(word) === 'idiom').length
+    if (count < minIdioms) return null
+  }
+
   fillEmpty(grid)
   const potentialWords = computePotential(
     grid.map((r) => r.map((c) => c as string)),
@@ -179,6 +286,9 @@ function tryGenerateOnce(
     placed.some((word) => !potentialSet.has(word)) ||
     potentialWords.length < placed.length
   ) {
+    return null
+  }
+  if (options.minWords && potentialWords.length < options.minWords) {
     return null
   }
   return {
@@ -200,27 +310,34 @@ export function generateGrid(
   dictionary: DictWord[],
   trie: Trie,
   maxRounds = 15,
+  options: GridOptions = {},
 ): GeneratedGrid {
   const cfg = DIFFICULTIES[difficulty] ?? DIFFICULTIES.standard
   const { size, minTarget, candidateCount, idiomRatio, potentialMin, potentialMax } =
     cfg
   const mid = (potentialMin + potentialMax) / 2
+  const pools = buildPools(dictionary, options)
+  const rarityMap = new Map<string, Rarity>()
+  for (const word of dictionary) rarityMap.set(word.word, word.rarity)
+  const requiredPlaced =
+    (options.minCharWords ?? 0) + (options.minIdioms ?? 0)
+  const candidateFloor = requiredPlaced + 2
+  const targetFloor = Math.max(minTarget, requiredPlaced)
 
   let best: GeneratedGrid | null = null
   let bestDist = Infinity
 
   const rounds = difficulty === 'hard' ? Math.max(maxRounds, 40) : maxRounds
-  const short = dictionary.filter((w) => w.length <= 3)
-  const idioms = dictionary.filter((w) => w.length === 4)
   for (let round = 0; round < rounds; round++) {
     const g = tryGenerateOnce(
       size,
-      minTarget,
-      candidateCount,
+      targetFloor,
+      Math.max(candidateCount, candidateFloor),
       idiomRatio,
-      short,
-      idioms,
+      pools,
+      rarityMap,
       trie,
+      options,
     )
     if (!g) continue
     if (g.potentialCount >= potentialMin && g.potentialCount <= potentialMax) {
@@ -235,20 +352,21 @@ export function generateGrid(
 
   if (best) return best
 
-  // 兜底 1：放宽 minTarget 再来一轮
+  // 兜底 1：放宽 minTarget 再来一轮；硬约束（指定字/成语）不能放宽。
   const relaxed = tryGenerateOnce(
     size,
-    Math.max(1, minTarget - 1),
-    candidateCount + 4,
+    Math.max(Math.max(1, minTarget - 1), requiredPlaced),
+    Math.max(candidateCount + 4, candidateFloor),
     idiomRatio,
-    short,
-    idioms,
+    pools,
+    rarityMap,
     trie,
+    options,
   )
   if (relaxed) return relaxed
 
   // 兜底 2：词库扩充后 4 字词/生僻字大增，硬难度放置失败率上升；
-  // 逐级降低候选数量与目标数，确保仍能产出可玩网格（总比 404 好）。
+  // 逐级降低候选数量与目标数，但指定字/成语配额仍需满足。
   const fallbackPlans = [
     {
       minTarget: Math.max(4, minTarget - 6),
@@ -265,12 +383,13 @@ export function generateGrid(
     for (let round = 0; round < 20; round++) {
       const g = tryGenerateOnce(
         size,
-        plan.minTarget,
-        plan.candidateCount,
+        Math.max(plan.minTarget, requiredPlaced),
+        Math.max(plan.candidateCount, candidateFloor),
         plan.idiomRatio,
-        short,
-        idioms,
+        pools,
+        rarityMap,
         trie,
+        options,
       )
       if (g) return g
     }

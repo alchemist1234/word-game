@@ -303,7 +303,6 @@ export class DailyService implements OnModuleInit {
     score: number
     attemptsLeft: number
     myBest: number
-    maxCombo: number
     foundCount: number
     foundWords: Array<{ word: string; score: number; rarity: string }>
   }> {
@@ -332,7 +331,6 @@ export class DailyService implements OnModuleInit {
         score: prior.score,
         attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - all.length),
         myBest,
-        maxCombo: prior.maxCombo,
         foundCount: prior.foundCount,
         foundWords: [],
       }
@@ -382,7 +380,6 @@ export class DailyService implements OnModuleInit {
           date: today,
           userId,
           score: result.score,
-          maxCombo: result.maxCombo,
           foundCount: result.foundWords.length,
           matchSessionId,
         })
@@ -411,7 +408,6 @@ export class DailyService implements OnModuleInit {
       score: savedAttempt.score,
       attemptsLeft: Math.max(0, MAX_DAILY_ATTEMPTS - allAfter.length),
       myBest,
-      maxCombo: savedAttempt.maxCombo,
       foundCount: savedAttempt.foundCount,
       foundWords: wasExisting ? [] : result.foundWords,
     }

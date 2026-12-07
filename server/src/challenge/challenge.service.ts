@@ -15,7 +15,6 @@ export interface ChallengeSubmitResponse {
   beat: boolean
   my: {
     score: number
-    maxCombo: number
     foundCount: number
     foundWords: Array<{ word: string; score: number; rarity: string }>
   }
@@ -193,7 +192,6 @@ export class ChallengeService {
         userId,
         matchSessionId,
         score: result.score,
-        maxCombo: result.maxCombo,
         foundCount: result.foundWords.length,
         beat,
       })
@@ -234,7 +232,6 @@ export class ChallengeService {
       beat: attempt.beat,
       my: {
         score: attempt.score,
-        maxCombo: attempt.maxCombo,
         foundCount: attempt.foundCount,
         foundWords,
       },

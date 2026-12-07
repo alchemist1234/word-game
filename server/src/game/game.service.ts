@@ -34,14 +34,10 @@ import {
 const SESSION_TTL = 600
 const END_LOCK_TTL_SECONDS = 300
 const END_LOCK_RENEW_INTERVAL_MS = 30000
-const COMBO_WINDOW_MS = 10000
-const MAX_COMBO = 10
 const MATCH_COUNTDOWN_GRACE_MS = 3000
 
 export interface GameEndResult {
   score: number
-  comboScore: number
-  maxCombo: number
   potentialCount: number
   perfect: boolean
   perfectBonus: number
@@ -55,9 +51,6 @@ export interface SubmitWordResult {
   score?: number
   rarity?: string
   totalScore?: number
-  combo?: number
-  comboBonus?: number
-  comboRemainingMs?: number
   perfect?: boolean
   perfectBonus?: number
   remainingSec?: number
@@ -139,10 +132,6 @@ export class GameService {
       potentialWords: JSON.stringify(raw.potentialWords),
       potentialWordsWithRarity: JSON.stringify(potentialWithRarity),
       score: '0',
-      comboScore: '0',
-      combo: '0',
-      maxCombo: '0',
-      lastWordAt: '',
       userId: userId.toString(),
       duration: duration.toString(),
       isPerfect: '0',
@@ -257,8 +246,6 @@ export class GameService {
       word,
       calcScore(entry.length, entry.rarity as Rarity).toString(),
       Date.now().toString(),
-      COMBO_WINDOW_MS.toString(),
-      MAX_COMBO.toString(),
       parseInt(session.potentialCount || '0', 10).toString(),
       deadlineAt.toString(),
       SESSION_TTL.toString(),
@@ -286,21 +273,16 @@ export class GameService {
 
     const score = Number(values[1] ?? 0)
     const totalScore = Number(values[2] ?? score)
-    const combo = Number(values[3] ?? 0)
-    const comboBonus = Number(values[4] ?? 0)
-    const perfect = String(values[6] ?? '0') === '1'
-    const perfectBonus = Number(values[7] ?? 0)
-    const remainingSec = Number(values[8] ?? 0)
-    const matchId = String(values[9] ?? session.matchId ?? '')
+    const perfect = String(values[4] ?? '0') === '1'
+    const perfectBonus = Number(values[5] ?? 0)
+    const remainingSec = Number(values[6] ?? 0)
+    const matchId = String(values[7] ?? session.matchId ?? '')
 
     return {
       valid: true,
       score,
       rarity: entry.rarity,
       totalScore,
-      combo,
-      comboBonus,
-      comboRemainingMs: COMBO_WINDOW_MS,
       perfect,
       perfectBonus,
       remainingSec,
@@ -526,8 +508,6 @@ export class GameService {
     const unfoundWords = this.getUnfoundWords(session, foundWordsStr, potentialMap)
     return {
       score: parseInt(session.score || '0', 10),
-      comboScore: parseInt(session.comboScore || '0', 10),
-      maxCombo: parseInt(session.maxCombo || '0', 10),
       potentialCount: parseInt(session.potentialCount || '0', 10),
       perfect: session.isPerfect === '1',
       perfectBonus: parseInt(session.perfectBonus || '0', 10),
@@ -704,10 +684,6 @@ export class GameService {
   ): Promise<void> {
     if (!this.achievementService) return
     try {
-      const maxCombo = result.maxCombo
-      if (maxCombo >= 5) {
-        await this.achievementService.check(userId, 'maxCombo', { maxCombo })
-      }
       if (result.foundWords.some((word) => word.rarity === 'idiom')) {
         await this.achievementService.check(userId, 'word_found', {
           rarity: 'idiom',

@@ -336,14 +336,12 @@ export interface AdminPlayerDetail extends AdminPlayerItem {
     status: string
     score: number
     rank: number
-    maxCombo: number
     startedAt: string
     endedAt: string | null
   }>
   recentDaily: Array<{
     date: string
     score: number
-    maxCombo: number
     foundCount: number
   }>
   restrictions: AdminPlayerRestriction[]

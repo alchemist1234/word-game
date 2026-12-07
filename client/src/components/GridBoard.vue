@@ -19,10 +19,10 @@ import { cellsAlongSegment, hitCell } from '../core/gridHit'
 interface Props {
   grid: string[][]
   selectedCells: CellPos[]
-  /** 已找到词的格子 "row,col" 集合，轻微高亮 */
-  foundCells: Set<string>
-  /** 失败路径（短暂保留，红色提示） */
+  /** 失败路径（短暂保留） */
   failedCells?: CellPos[]
+  /** 失败路径提示类型：duplicate=已找到过的词（中性绿），error=未收录等错误（红） */
+  failedKind?: 'error' | 'duplicate'
   /** 提示高亮格（方案B：2s 脉冲） */
   hintCell?: CellPos | null
 }
@@ -307,9 +307,6 @@ function isSelected(row: number, col: number): boolean {
 function selectedOrder(row: number, col: number): number {
   return props.selectedCells.findIndex((c) => c.row === row && c.col === col)
 }
-function isFound(row: number, col: number): boolean {
-  return props.foundCells.has(`${row},${col}`)
-}
 function isHint(row: number, col: number): boolean {
   const h = props.hintCell
   return !!h && h.row === row && h.col === col
@@ -346,6 +343,8 @@ function computeLines(cells: CellPos[]): LineSeg[] {
   }
   return result
 }
+// 已找过的词不算错误：用绿色提示，和未收录/无效词的红色区分
+const isDuplicateHint = computed(() => props.failedKind === 'duplicate')
 const lines = computed<LineSeg[]>(() => computeLines(props.selectedCells))
 const failedLines = computed<LineSeg[]>(() =>
   computeLines(props.failedCells ?? []),
@@ -369,9 +368,9 @@ const failedLines = computed<LineSeg[]>(() =>
         class="cell"
         :class="{
           'cell-selected': isSelected(ri, ci),
-          'cell-found': isFound(ri, ci) && !isSelected(ri, ci),
           'cell-hint': isHint(ri, ci) && !isSelected(ri, ci),
-          'cell-failed': isFailed(ri, ci) && !isSelected(ri, ci),
+          'cell-failed': isFailed(ri, ci) && !isSelected(ri, ci) && !isDuplicateHint,
+          'cell-duplicate': isFailed(ri, ci) && !isSelected(ri, ci) && isDuplicateHint,
         }"
       >
         <text class="char">{{ ch }}</text>
@@ -384,7 +383,8 @@ const failedLines = computed<LineSeg[]>(() =>
       <view
         v-for="(ln, i) in failedLines"
         :key="'f' + i"
-        class="line line-failed"
+        class="line"
+        :class="isDuplicateHint ? 'line-duplicate' : 'line-failed'"
         :style="{
           left: ln.left + 'px',
           top: ln.top + 'px',
@@ -440,15 +440,19 @@ const failedLines = computed<LineSeg[]>(() =>
   background: #4a90d9;
   border-color: #2a70b9;
 }
-.cell-found {
-  background: #e8f0e8;
-}
 .cell-failed {
   background: #ffe8e8;
   border-color: #d94a4a;
 }
 .cell-failed .char {
   color: #b71c1c;
+}
+.cell-duplicate {
+  background: #e4f2e8;
+  border-color: #6aa87a;
+}
+.cell-duplicate .char {
+  color: #2f6b45;
 }
 .char {
   font-size: 52rpx;
@@ -484,6 +488,10 @@ const failedLines = computed<LineSeg[]>(() =>
 .line-failed {
   height: 10rpx;
   background: rgba(217, 74, 74, 0.6);
+}
+.line-duplicate {
+  height: 10rpx;
+  background: rgba(90, 150, 105, 0.6);
 }
 .cell-hint {
   background: #fff4b0 !important;

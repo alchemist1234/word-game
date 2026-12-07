@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { fetchEconomy, fetchRankMe } from '../../api'
 import { logout } from '../../utils/session'
@@ -8,24 +8,6 @@ import SoundToggle from '../../components/SoundToggle.vue'
 /** 大厅首页（GDD §6.1 P0 + 迭代7：每日/排行榜入口 + 迭代8a：段位/4人/经济） */
 const economy = ref<{ coins: number; diamonds: number; stamina: number; maxStamina: number; nextRecoverAt: string | null; rankTier: number } | null>(null)
 const rank = ref<{ rankTier: number; rankScore: number } | null>(null)
-
-/** 下一次体力恢复时间（本地时钟，避免每秒刷新）。 */
-function formatRecoverClock(iso: string | null): string {
-  if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  const hh = date.getHours().toString().padStart(2, '0')
-  const mm = date.getMinutes().toString().padStart(2, '0')
-  return `${hh}:${mm}`
-}
-
-const staminaHint = computed(() => {
-  const info = economy.value
-  if (!info) return ''
-  if (info.stamina >= info.maxStamina) return '体力每关 -1 · 当前已满'
-  const clock = formatRecoverClock(info.nextRecoverAt)
-  return clock ? `体力每关 -1 · ${clock} 恢复 1 点` : '体力每关 -1 · 每小时恢复 1 点'
-})
 
 function loadEconomy() {
   fetchEconomy().then((r) => { economy.value = r }).catch((error: unknown) => {
@@ -86,8 +68,6 @@ function onLogout() {
       <text class="eco-item">💎 {{ economy.diamonds }}</text>
       <text class="eco-item rank">段位 {{ rank?.rankTier ?? economy.rankTier }}</text>
     </view>
-    <text v-if="economy" class="eco-hint">{{ staminaHint }}</text>
-
     <view class="menu">
       <view class="menu-item daily-item" @tap="onDaily">
         <text class="menu-icon daily">今</text>
@@ -102,12 +82,12 @@ function onLogout() {
       <view class="menu-item" @tap="onBattle">
         <text class="menu-icon battle">战</text>
         <text class="menu-label">实时对战</text>
-        <text class="menu-desc">同网格 1v1 · 实时比拼（AI兜底）</text>
+        <text class="menu-desc">同网格 1v1 · 实时比拼</text>
       </view>
       <view class="menu-item" @tap="onBattle4p">
         <text class="menu-icon battle4p">混</text>
         <text class="menu-label">4人混战</text>
-        <text class="menu-desc">4人同网格 · 实时排名（AI补位）</text>
+        <text class="menu-desc">4人同网格 · 实时排名</text>
       </view>
       <view class="menu-item" @tap="onRank">
         <text class="menu-icon rank">段</text>
@@ -245,9 +225,4 @@ function onLogout() {
 }
 .eco-item { font-size: 24rpx; color: #3a2e2e; }
 .eco-item.rank { color: #2980b9; font-weight: bold; }
-.eco-hint {
-  margin-top: 8rpx;
-  font-size: 22rpx;
-  color: #8a7a6a;
-}
 </style>
