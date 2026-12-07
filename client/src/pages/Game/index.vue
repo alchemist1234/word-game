@@ -6,6 +6,7 @@ import GridBoard from '../../components/GridBoard.vue'
 import SoundToggle from '../../components/SoundToggle.vue'
 import type { CellPos } from '../../core/types'
 import { describeStartError } from '../../core/startError'
+import { sortByScore } from '../../core/rarity'
 import { formatFailureNotice, isDuplicateFailure } from '../../core/failureNotice'
 import { playSuccess, playIdiom } from '../../utils/sound'
 import { useBattleFeedback } from '../../composables/useBattleFeedback'
@@ -444,10 +445,13 @@ function onRetrySettlement() {
   void store.retrySettlement()
 }
 
-// 已找到词的格子集合（轻微高亮）
+// 已找到词按找到顺序倒序排列（最新在前）
 const grid = computed(() => store.grid)
 
-const sortedFoundWords = computed(() => [...store.foundWords].reverse())
+const sortedFoundWords = computed(() => sortByScore(store.foundWords))
+const duplicateWord = computed(() =>
+  isDuplicateNotice.value ? store.failureNotice?.word ?? '' : '',
+)
 
 // 倒计时 mm:ss
 const timeText = computed(() => {
@@ -528,13 +532,6 @@ onUnmounted(() => {
   if (typeof window !== 'undefined') {
     window.removeEventListener('resize', computeBoardSize)
   }
-})
-
-const floatColorClass = computed(() => {
-  if (store.lastFoundRarity === 'idiom') return 'float-idiom'
-  if (store.lastFoundRarity === 'rare') return 'float-rare'
-  if (store.lastFoundRarity === 'normal') return 'float-normal'
-  return 'float-common'
 })
 
 watch(
@@ -654,7 +651,7 @@ watch(
           <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
           <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
         </view>
-        <view class="float-score" :class="[floatColorClass, { 'float-show': floatVisible }]">
+        <view class="float-score" :class="{ 'float-show': floatVisible }">
           <template v-if="store.lastFloatScore !== null">
             <text>+{{ store.lastFloatScore }}</text>
           </template>
@@ -671,6 +668,7 @@ watch(
           :grid="grid"
           :selected-cells="store.selectedCells"
           :failed-cells="store.failedCells"
+          :success-cells="store.successCells"
           :failed-kind="isDuplicateNotice ? 'duplicate' : 'error'"
           :hint-cell="hintCell"
           @select="onSelect"
@@ -690,7 +688,7 @@ watch(
             v-for="fw in sortedFoundWords"
             :key="fw.word"
             class="word-tag"
-            :class="'tag-' + fw.rarity"
+            :class="['tag-' + fw.rarity, { 'word-tag-blink': fw.word === duplicateWord }]"
           >{{ fw.word }}<text class="word-tag-score">+{{ fw.score }}</text></text>
         </template>
       </view>
@@ -900,9 +898,14 @@ watch(
   color: #d94a4a;
 }
 .word-duplicate {
-  font-size: 30rpx;
+  display: inline-block;
+  font-size: 28rpx;
   letter-spacing: 2rpx;
-  color: #3f8f5a;
+  color: #8a6d1f;
+  background: #fff4cc;
+  border: 1rpx solid #e0b84a;
+  border-radius: 24rpx;
+  padding: 6rpx 18rpx;
 }
 .word-placeholder {
   font-size: 28rpx;
@@ -949,18 +952,6 @@ watch(
   transform: translate(-50%, 12rpx);
   transition: opacity 0.2s, transform 0.2s;
   pointer-events: none;
-}
-.float-common {
-  color: #4caf50;
-}
-.float-normal {
-  color: #4a90d9;
-}
-.float-rare {
-  color: #8e44ad;
-}
-.float-idiom {
-  color: #d4a017;
 }
 .float-show {
   opacity: 1;
@@ -1029,6 +1020,13 @@ watch(
   border: 1rpx solid;
   border-radius: 8rpx;
   background: #ffffff;
+}
+.word-tag-blink {
+  animation: word-tag-blink 0.4s ease-in-out 3;
+}
+@keyframes word-tag-blink {
+  0%, 100% { background: #ffffff; }
+  50% { background: #fff4cc; box-shadow: 0 0 0 4rpx rgba(212, 160, 23, 0.35); }
 }
 .word-tag-score {
   font-size: 20rpx;

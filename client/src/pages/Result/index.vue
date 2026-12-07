@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import { applyWord, fetchWordSupporters } from '../../api'
-import { rarityLabel } from '../../core/rarity'
+import { rarityLabel, sortByScore } from '../../core/rarity'
 
 const store = useGameStore()
 const sharing = ref(false)
@@ -162,9 +162,7 @@ function closeShare() {
 }
 
 // 找到的词按分值降序
-const sortedWords = computed(() =>
-  [...store.foundWords].sort((a, b) => b.score - a.score),
-)
+const sortedWords = computed(() => sortByScore(store.foundWords))
 const wordListScroll = computed(() => sortedWords.value.length > 5)
 
 // 成语数

@@ -21,6 +21,8 @@ interface Props {
   selectedCells: CellPos[]
   /** 失败路径（短暂保留） */
   failedCells?: CellPos[]
+  /** 本次正确提词的路径（短暂绿色高亮） */
+  successCells?: CellPos[]
   /** 失败路径提示类型：duplicate=已找到过的词（中性绿），error=未收录等错误（红） */
   failedKind?: 'error' | 'duplicate'
   /** 提示高亮格（方案B：2s 脉冲） */
@@ -314,6 +316,9 @@ function isHint(row: number, col: number): boolean {
 function isFailed(row: number, col: number): boolean {
   return (props.failedCells ?? []).some((c) => c.row === row && c.col === col)
 }
+function isSuccess(row: number, col: number): boolean {
+  return (props.successCells ?? []).some((c) => c.row === row && c.col === col)
+}
 
 // 连线段（每对相邻选中格一条线）
 interface LineSeg {
@@ -343,12 +348,9 @@ function computeLines(cells: CellPos[]): LineSeg[] {
   }
   return result
 }
-// 已找过的词不算错误：用绿色提示，和未收录/无效词的红色区分
+// 已找过的词不算错误：用黄色提示，和未收录/无效词的红色区分
 const isDuplicateHint = computed(() => props.failedKind === 'duplicate')
 const lines = computed<LineSeg[]>(() => computeLines(props.selectedCells))
-const failedLines = computed<LineSeg[]>(() =>
-  computeLines(props.failedCells ?? []),
-)
 </script>
 
 <template>
@@ -371,6 +373,7 @@ const failedLines = computed<LineSeg[]>(() =>
           'cell-hint': isHint(ri, ci) && !isSelected(ri, ci),
           'cell-failed': isFailed(ri, ci) && !isSelected(ri, ci) && !isDuplicateHint,
           'cell-duplicate': isFailed(ri, ci) && !isSelected(ri, ci) && isDuplicateHint,
+          'cell-success': isSuccess(ri, ci) && !isSelected(ri, ci) && !isFailed(ri, ci),
         }"
       >
         <text class="char">{{ ch }}</text>
@@ -380,18 +383,6 @@ const failedLines = computed<LineSeg[]>(() =>
       </view>
     </view>
     <view class="lines-overlay">
-      <view
-        v-for="(ln, i) in failedLines"
-        :key="'f' + i"
-        class="line"
-        :class="isDuplicateHint ? 'line-duplicate' : 'line-failed'"
-        :style="{
-          left: ln.left + 'px',
-          top: ln.top + 'px',
-          width: ln.width + 'px',
-          transform: 'rotate(' + ln.angle + 'deg)',
-        }"
-      />
       <view
         v-for="(ln, i) in lines"
         :key="i"
@@ -448,11 +439,23 @@ const failedLines = computed<LineSeg[]>(() =>
   color: #b71c1c;
 }
 .cell-duplicate {
-  background: #e4f2e8;
-  border-color: #6aa87a;
+  background: #fff4cc;
+  border-color: #d4a017;
 }
 .cell-duplicate .char {
+  color: #8a6d1f;
+}
+.cell-success {
+  background: #d9f2df;
+  border-color: #4caf50;
+  animation: cell-success 0.45s ease-out;
+}
+.cell-success .char {
   color: #2f6b45;
+}
+@keyframes cell-success {
+  0% { box-shadow: 0 0 0 0 rgba(76, 175, 80, 0.45); }
+  100% { box-shadow: 0 0 0 10rpx rgba(76, 175, 80, 0); }
 }
 .char {
   font-size: 52rpx;
@@ -484,14 +487,6 @@ const failedLines = computed<LineSeg[]>(() =>
   background: rgba(74, 144, 217, 0.55);
   transform-origin: 0 50%;
   border-radius: 4rpx;
-}
-.line-failed {
-  height: 10rpx;
-  background: rgba(217, 74, 74, 0.6);
-}
-.line-duplicate {
-  height: 10rpx;
-  background: rgba(90, 150, 105, 0.6);
 }
 .cell-hint {
   background: #fff4b0 !important;

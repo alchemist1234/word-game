@@ -36,6 +36,13 @@ export function sortByRarity<T extends { rarity: string }>(
   )
 }
 
+/** 已找到的词按得分从高到低排列（同分保持原顺序）。 */
+export function sortByScore<T extends { score: number }>(
+  words: readonly T[],
+): T[] {
+  return [...words].sort((a, b) => b.score - a.score)
+}
+
 export function foundCellSet(
   words: ReadonlyArray<{ cells: CellPos[] }>,
 ): Set<string> {

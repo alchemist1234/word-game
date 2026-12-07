@@ -4,7 +4,7 @@ import { onLoad, onUnload, onBackPress } from '@dcloudio/uni-app'
 import { useGameStore } from '../../store/game'
 import GridBoard from '../../components/GridBoard.vue'
 import type { CellPos } from '../../core/types'
-import { sortByRarity } from '../../core/rarity'
+import { sortByScore } from '../../core/rarity'
 import { formatFailureNotice, isDuplicateFailure } from '../../core/failureNotice'
 import { abandonMatch } from '../../api'
 import { sendWs } from '../../api/socket'
@@ -77,9 +77,12 @@ function onClear() {
 }
 
 const grid = computed(() => store.grid)
-const sortedFoundWords = computed(() => sortByRarity(store.foundWords))
+const sortedFoundWords = computed(() => sortByScore(store.foundWords))
 const failureText = computed(() => formatFailureNotice(store.failureNotice))
 const isDuplicateNotice = computed(() => isDuplicateFailure(store.failureNotice))
+const duplicateWord = computed(() =>
+  isDuplicateNotice.value ? store.failureNotice?.word ?? '' : '',
+)
 
 // ===== 对局数据 =====
 const myScore = computed(() => store.score)
@@ -109,7 +112,7 @@ watch(
   },
 )
 
-const { failFlash } = useBattleFeedback()
+const { failFlash, floatVisible, floatScore } = useBattleFeedback()
 
 // ===== 结算 =====
 const end = computed(() => store.matchEnd)
@@ -229,7 +232,10 @@ onBackPress(() => {
       <view class="current-word">
         <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
         <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
-        <text v-else class="word-placeholder">滑动连接相邻汉字</text>
+        <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
+        <view v-if="floatScore !== null" class="float-score" :class="{ 'float-show': floatVisible }">
+          +{{ floatScore }}
+        </view>
       </view>
 
       <view class="board-wrap">
@@ -238,6 +244,7 @@ onBackPress(() => {
           :grid="grid"
           :selected-cells="store.selectedCells"
           :failed-cells="store.failedCells"
+          :success-cells="store.successCells"
           :failed-kind="isDuplicateNotice ? 'duplicate' : 'error'"
           @select="onSelect"
           @retreat="onRetreat"
@@ -254,7 +261,7 @@ onBackPress(() => {
           v-for="fw in sortedFoundWords"
           :key="fw.word"
           class="word-tag"
-          :class="'tag-' + fw.rarity"
+          :class="['tag-' + fw.rarity, { 'word-tag-blink': fw.word === duplicateWord }]"
         >{{ fw.word }}</text>
       </view>
     </view>
@@ -383,6 +390,7 @@ onBackPress(() => {
 .opp-float-show { opacity: 1; }
 
 .current-word {
+  position: relative;
   height: 72rpx;
   display: flex;
   align-items: center;
@@ -391,8 +399,34 @@ onBackPress(() => {
 }
 .word-text { font-size: 40rpx; font-weight: bold; color: #3a2e2e; letter-spacing: 8rpx; }
 .word-error { font-size: 30rpx; letter-spacing: 2rpx; color: #d94a4a; }
-.word-duplicate { font-size: 30rpx; letter-spacing: 2rpx; color: #3f8f5a; }
+.word-duplicate {
+  display: inline-block;
+  font-size: 28rpx;
+  letter-spacing: 2rpx;
+  color: #8a6d1f;
+  background: #fff4cc;
+  border: 1rpx solid #e0b84a;
+  border-radius: 24rpx;
+  padding: 6rpx 18rpx;
+}
 .word-placeholder { font-size: 28rpx; color: #b0a090; }
+.float-score {
+  position: absolute;
+  left: 50%;
+  top: -8rpx;
+  z-index: 5;
+  font-size: 56rpx;
+  font-weight: bold;
+  color: #4caf50;
+  opacity: 0;
+  transform: translate(-50%, 12rpx);
+  transition: opacity 0.2s, transform 0.2s;
+  pointer-events: none;
+}
+.float-show {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
 
 .board-wrap {
   width: var(--content-width);
@@ -414,6 +448,7 @@ onBackPress(() => {
 }
 .found-hint { font-size: 22rpx; color: #b0a090; padding: 8rpx 0; }
 .word-tag {
+  display: inline-block;
   font-size: 22rpx;
   line-height: 1.2;
   padding: 4rpx 12rpx;
@@ -421,6 +456,13 @@ onBackPress(() => {
   border: 1rpx solid;
   border-radius: 8rpx;
   background: #ffffff;
+}
+.word-tag-blink {
+  animation: word-tag-blink 0.4s ease-in-out 3;
+}
+@keyframes word-tag-blink {
+  0%, 100% { background: #ffffff; }
+  50% { background: #fff4cc; box-shadow: 0 0 0 4rpx rgba(212, 160, 23, 0.35); }
 }
 .tag-idiom {
   color: #b8860b;

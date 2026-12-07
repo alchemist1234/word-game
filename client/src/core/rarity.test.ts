@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { foundCellSet, rarityLabel, sortByRarity } from './rarity'
+import { foundCellSet, rarityLabel, sortByRarity, sortByScore } from './rarity'
 
 describe('rarity helpers', () => {
   it('sorts known rarities and keeps unknown last', () => {
@@ -23,6 +23,21 @@ describe('rarity helpers', () => {
       { word: '乙', rarity: 'rare' },
     ]
     expect(sortByRarity(words).map((word) => word.word)).toEqual(['甲', '乙'])
+  })
+
+  it('sorts found words by score descending and keeps equal scores stable', () => {
+    const words = [
+      { word: '甲', score: 5 },
+      { word: '乙', score: 25 },
+      { word: '丙', score: 5 },
+      { word: '丁', score: 12 },
+    ]
+    expect(sortByScore(words).map((word) => word.word)).toEqual([
+      '乙',
+      '丁',
+      '甲',
+      '丙',
+    ])
   })
 
   it('labels known rarities and falls back to the raw value', () => {

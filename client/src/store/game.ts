@@ -28,6 +28,9 @@ let requestSequence = 0
 let startSequence = 0
 /** 失败路径提示的自动消失计时（模块级：一个页面同时只有一个 store 实例） */
 let failureTimer: ReturnType<typeof setTimeout> | null = null
+/** 正确提词绿色路径的自动消失计时 */
+let successTimer: ReturnType<typeof setTimeout> | null = null
+const SUCCESS_HIGHLIGHT_MS = 800
 
 interface PendingWord {
   requestId: string
@@ -57,6 +60,8 @@ export const useGameStore = defineStore('game', () => {
   // 划词失败提示：短暂显示失败词与红色路径，不阻塞下一次划词
   const failureNotice = ref<{ word: string; reason: string } | null>(null)
   const failedCells = ref<CellPos[]>([])
+  // 本次正确提词的路径：短暂绿色高亮（不做常驻已找到标记）
+  const successCells = ref<CellPos[]>([])
   // 开局失败态（与游戏内 WS errorMsg 区分）
   const startError = ref<string | null>(null)
   const startErrorRetryable = ref(true)
@@ -85,6 +90,15 @@ export const useGameStore = defineStore('game', () => {
     }
     failureNotice.value = null
     failedCells.value = []
+  }
+
+  /** 清掉正确提词的绿色路径（独立计时，避免被其他反馈的清理提前打断）。 */
+  function clearSuccessHighlight() {
+    if (successTimer) {
+      clearTimeout(successTimer)
+      successTimer = null
+    }
+    successCells.value = []
   }
 
   /**
@@ -282,6 +296,7 @@ export const useGameStore = defineStore('game', () => {
     lastFeedback.value = null
     lastFloatScore.value = null
     lastFoundRarity.value = null
+    clearSuccessHighlight()
     errorMsg.value = null
     settlementError.value = null
     settling.value = false
@@ -485,6 +500,7 @@ export const useGameStore = defineStore('game', () => {
     grid.value = nextGrid
     foundWords.value = []
     selectedCells.value = []
+    clearSuccessHighlight()
     clearFailureDisplay()
     return true
   }
@@ -559,6 +575,12 @@ export const useGameStore = defineStore('game', () => {
       lastFeedback.value = 'success'
       lastFloatScore.value = res.score
       lastFoundRarity.value = res.rarity ?? null
+      clearSuccessHighlight()
+      successCells.value = pending.cells
+      successTimer = setTimeout(() => {
+        successTimer = null
+        successCells.value = []
+      }, SUCCESS_HIGHLIGHT_MS)
       lastFailWord.value = null
       lastFailReason.value = null
       clearFailureDisplay()
@@ -941,6 +963,7 @@ export const useGameStore = defineStore('game', () => {
     grid.value = []
     foundWords.value = []
     score.value = 0
+    clearSuccessHighlight()
     clearMatchState()
     clearBattle4pState()
   }
@@ -951,6 +974,7 @@ export const useGameStore = defineStore('game', () => {
     battle4pRemaining.value = 0
     battle4pPhase.value = 'idle'
     battle4pEnd.value = null
+    clearSuccessHighlight()
   }
 
   async function refreshEconomy() {
@@ -987,6 +1011,7 @@ export const useGameStore = defineStore('game', () => {
     isInvalidListed,
     failureNotice,
     failedCells,
+    successCells,
     startError,
     startErrorRetryable,
     rewardCoins,
