@@ -4,9 +4,7 @@ export interface Battle4pPlayerPayload {
   userId: number
   nickname: string
   rankTier: number
-  isAi: boolean
   isMe: boolean
-  aiLevel?: string
 }
 
 export interface RoomPlayer {
@@ -44,6 +42,8 @@ export interface QueueStatusResult {
   status: 'queued' | 'matched' | 'timeout'
   matchId?: string
   elapsedSec?: number
+  /** 4 人局凑人进度；1v1 不返回 */
+  progress?: { joined: number; total: number }
   grid?: string[][]
   size?: number
   duration?: number

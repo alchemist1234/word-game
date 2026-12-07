@@ -7,12 +7,14 @@ import type { UserEntity } from '../user/user.entity'
 import { SUBMIT_WORD_SCRIPT } from '../game/redis-scripts'
 import { CANCEL_QUEUE_SCRIPT } from './match.redis'
 import {
+  AI_JOIN_STAGGER_MS,
   MATCH_DURATION,
   QUEUE_STALE_MS,
   SESSION_TTL,
   WS_OPEN,
+  resolveAiFillAt,
 } from './match.constants'
-import { buildBattle4pPlayers, playerDisplayName } from './match.presenter'
+import { buildBattle4pPlayers, playerDisplayName, publicUserId } from './match.presenter'
 import type { MatchMode, MatchRoom, QueueStatusResult } from './match.types'
 
 export function isUserConnected(
@@ -68,7 +70,25 @@ export async function getQueueStatus(
           ? { status: 'timeout', elapsedSec: Math.floor(elapsed / 1000) }
           : { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
       }
-      return { status: 'queued', elapsedSec: Math.floor(elapsed / 1000) }
+      const mode = normalizeMode(meta.mode)
+      const queueKey = `match_queue_4p:${mode}:${meta.tier}`
+      const queuedIds = await redis.lrange(queueKey, 0, 3)
+      const metas = await Promise.all(
+        queuedIds.map((id) => redis.hgetall(`match_queue_4p_meta:${id}`)),
+      )
+      const validMetas = metas.filter((entry) => entry.tier)
+      const humans = Math.min(4, validMetas.length)
+      const firstMeta = validMetas[0]
+      const fillAt = firstMeta ? resolveAiFillAt(firstMeta, mode, 4) : 0
+      const now = Date.now()
+      const aiJoined = fillAt > 0 && now >= fillAt
+        ? Math.min(4 - humans, 1 + Math.floor((now - fillAt) / AI_JOIN_STAGGER_MS))
+        : 0
+      return {
+        status: 'queued',
+        elapsedSec: Math.floor(elapsed / 1000),
+        progress: { joined: Math.min(4, humans + aiJoined), total: 4 },
+      }
     }
   } else {
     const meta = await redis.hgetall(`match_queue_meta:${userId}`)
@@ -115,7 +135,10 @@ export async function getQueueStatus(
         size: room.size,
         duration: room.duration,
         mySid: player.sid,
-        opponent: { nickname: oppNickname, rankTier: opponent?.rankTier ?? 1 },
+        opponent: {
+          nickname: oppNickname,
+          rankTier: (opponentId !== undefined ? room.players.get(opponentId)?.rankTier : undefined) ?? opponent?.rankTier ?? 1,
+        },
       }
     }
     return { status: 'matched', matchId }
@@ -196,9 +219,8 @@ export async function broadcastScores(
     for (const uid of ids) {
       if (uid < 0) continue
       const players = ids.map((id) => ({
-        userId: id,
+        userId: publicUserId(id),
         score: scores.get(id) ?? 0,
-        isAi: id < 0,
       }))
       const sorted = [...players].sort((a, b) => b.score - a.score)
       const ranks = sorted.map((player, index) => ({
@@ -219,7 +241,7 @@ export async function broadcastScores(
         for (const other of ids) {
           if (other !== uid && other > 0) {
             send(other, 'match_opponent_score_4p', {
-              userId: uid,
+              userId: publicUserId(uid),
               delta,
               total: scores.get(uid) ?? 0,
             })
@@ -274,15 +296,17 @@ export function startAiDriving(
   const entry = pool[nextIndex % pool.length]
   room.aiIndices.set(aiId, (nextIndex + 1) % pool.length)
   const elapsedSec = MATCH_DURATION - room.remainingSec
+  // 首词不要倒计时一结束就立刻出现，给 AI 一点“看棋盘/思考”的随机延迟。
+  const initialDelay = elapsedSec <= 1 ? 3000 + Math.floor(Math.random() * 4000) : 0
+  const delay = deps.aiService.randomInterval(aiLevel) + initialDelay
   if (deps.aiService.shouldMiss(aiLevel, entry.rarity, elapsedSec)) {
     const timer = setTimeout(
       () => startAiDriving(deps, room, aiId),
-      deps.aiService.randomInterval(aiLevel),
+      delay,
     )
     room.aiTimers.set(aiId, timer)
     return
   }
-  const delay = deps.aiService.randomInterval(aiLevel)
   const timer = setTimeout(async () => {
     if (room.status !== 'playing') return
     const sid = room.players.get(aiId)!.sid

@@ -1,31 +1,33 @@
 import { describe, expect, it } from '@jest/globals'
-import { aiDisplayName, playerDisplayName } from './match.presenter'
+import { aiDisplayName, playerDisplayName, publicUserId } from './match.presenter'
 
 describe('match.presenter：玩家/AI 展示名', () => {
-  it('AI 名称按等级中文化', () => {
-    expect(aiDisplayName('L1')).toBe('AI·新手')
-    expect(aiDisplayName('L2')).toBe('AI·书虫')
-    expect(aiDisplayName('L5')).toBe('AI·鸿儒')
-    expect(aiDisplayName('unknown')).toBe('AI·陪练')
-    expect(aiDisplayName(undefined)).toBe('AI·陪练')
+  it('AI 使用自然昵称，不暴露机器人身份', () => {
+    const names = [-1, -2, -3, -4].map((uid) => aiDisplayName(uid))
+    expect(new Set(names).size).toBe(4)
+    for (const name of names) {
+      expect(name.length).toBeGreaterThanOrEqual(2)
+      expect(name.length).toBeLessThanOrEqual(4)
+      expect(name).not.toMatch(/AI|机器人|陪练|电脑|玩家\d/)
+    }
   })
 
-  it('4 人局 AI 追加甲乙丙丁，避免同名', () => {
+  it('AI 在 4 人局中展示为普通昵称', () => {
     const names = [-1, -2, -3, -4].map((uid) =>
-      playerDisplayName(uid, { aiLevel: 'L2' }),
+      playerDisplayName(uid, { rankTier: 3 }),
     )
-    expect(names).toEqual([
-      'AI·书虫甲',
-      'AI·书虫乙',
-      'AI·书虫丙',
-      'AI·书虫丁',
-    ])
-    expect(new Set(names).size).toBe(4)
+    expect(names).toEqual([-1, -2, -3, -4].map((uid) => aiDisplayName(uid)))
   })
 
   it('真人昵称去空格，空昵称回退玩家 ID', () => {
     expect(playerDisplayName(7, { nickname: '  小明  ' })).toBe('小明')
     expect(playerDisplayName(7, { nickname: '   ' })).toBe('玩家7')
     expect(playerDisplayName(7)).toBe('玩家7')
+  })
+
+  it('AI 对客户端使用正数公开 ID，避免负数暴露身份', () => {
+    expect(publicUserId(-1)).toBeGreaterThan(0)
+    expect(publicUserId(-1)).not.toBe(publicUserId(-2))
+    expect(publicUserId(7)).toBe(7)
   })
 })

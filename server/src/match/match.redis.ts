@@ -10,7 +10,7 @@ if redis.call('EXISTS', KEYS[2]) == 1 then
   return 0
 end
 redis.call('RPUSH', KEYS[1], ARGV[1])
-redis.call('HSET', KEYS[2], 'tier', ARGV[2], 'enqueuedAt', ARGV[3], 'mode', ARGV[4])
+redis.call('HSET', KEYS[2], 'tier', ARGV[2], 'enqueuedAt', ARGV[3], 'mode', ARGV[4], 'aiFillAt', ARGV[6])
 redis.call('EXPIRE', KEYS[2], tonumber(ARGV[5]))
 return 1
 `

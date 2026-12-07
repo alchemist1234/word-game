@@ -15,7 +15,7 @@ import { useMatchCountdown } from '../../composables/useMatchCountdown'
 const store = useGameStore()
 const queueSeconds = ref(0)
 let queueTimer: ReturnType<typeof setInterval> | null = null
-const { queuing, queueError, startQueue, cancelQueue } =
+const { queuing, queueError, queueProgress, startQueue, cancelQueue } =
   useMatchQueue({
     size: 4,
     timeoutMessage: '匹配超时，请重试',
@@ -117,9 +117,11 @@ onBackPress(() => {
 <template>
   <view class="battle" :class="{ 'battle-fail': failFlash }">
     <view v-if="queuing && phase === 'idle'" class="queuing">
-      <view class="queuing-title">4人混战匹配中...</view>
+      <view class="queuing-title">正在凑齐 4 人...</view>
       <view class="queuing-anim"><text class="queuing-dot">●</text><text class="queuing-dot">●</text><text class="queuing-dot">●</text></view>
-      <view class="queue-tip">已等待 {{ queueSeconds }}s</view>
+      <view class="queue-tip">
+        已等待 {{ queueSeconds }}s<template v-if="queueProgress"> · {{ queueProgress.joined >= queueProgress.total ? '正在进入对局…' : `正在集结 ${queueProgress.joined}/${queueProgress.total}` }}</template>
+      </view>
       <view v-if="queueError" class="queue-error">{{ queueError }}</view>
       <view class="cancel-btn" @tap="onCancel">取消匹配</view>
     </view>
@@ -168,7 +170,7 @@ onBackPress(() => {
       <text class="result-title" :class="end.won ? 'win' : 'lose'">{{ end.won ? '胜利！' : `第 ${end.myRank} 名` }}</text>
       <view class="result-scores">
         <view v-for="r in end.ranks" :key="r.userId" class="result-side">
-          <text class="result-name">{{ r.nickname ?? (r.userId < 0 ? 'AI' : `玩家${r.userId}`) }} #{{ r.rank }}</text>
+          <text class="result-name">{{ r.nickname ?? '对手' }} #{{ r.rank }}</text>
           <text class="result-score">{{ r.score }}分</text>
         </view>
       </view>

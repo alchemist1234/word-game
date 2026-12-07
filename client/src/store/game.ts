@@ -208,7 +208,6 @@ export const useGameStore = defineStore('game', () => {
     nickname?: string
     score: number
     rank: number
-    isAi: boolean
   }
   const battle4pEnd = ref<{ myRank: number; won: boolean; ranks: Battle4pRankEntry[] } | null>(null)
   const freezeUntil = ref<number | null>(null)
@@ -662,7 +661,7 @@ export const useGameStore = defineStore('game', () => {
       return
     }
     if (msg.event === 'match_tick_4p') {
-      const d = msg.data as { remainingSec: number; myScore: number; players: Array<{ userId: number; score: number; isAi: boolean }>; ranks: Array<{ userId: number; score: number; rank: number }> }
+      const d = msg.data as { remainingSec: number; myScore: number; players: Array<{ userId: number; score: number }>; ranks: Array<{ userId: number; score: number; rank: number }> }
       battle4pRemaining.value = d.remainingSec
       matchRemaining.value = d.remainingSec
       score.value = d.myScore

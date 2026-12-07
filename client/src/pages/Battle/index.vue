@@ -185,7 +185,7 @@ onBackPress(() => {
   <view class="battle" :class="{ 'battle-fail': failFlash }">
     <!-- 排队中 -->
     <view v-if="queuing && phase === 'idle'" class="queuing">
-      <view class="queuing-title">匹配中...</view>
+      <view class="queuing-title">正在寻找对手...</view>
       <view class="queuing-anim">
         <text class="queuing-dot">●</text>
         <text class="queuing-dot">●</text>

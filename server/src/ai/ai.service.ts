@@ -81,7 +81,13 @@ export class AiService {
 
   randomInterval(level: string): number {
     const cfg = this.getConfig(level)
-    return cfg.intervalMinMs + Math.floor(Math.random() * (cfg.intervalMaxMs - cfg.intervalMinMs))
+    const base = cfg.intervalMinMs + Math.floor(Math.random() * (cfg.intervalMaxMs - cfg.intervalMinMs))
+    // 拟人化：最低 2.5 秒，但保留随机抖动；少量出现 3-6 秒的“思考停顿”。
+    const humanized = Math.max(2500, base) + Math.floor(Math.random() * 600)
+    if (Math.random() < 0.12) {
+      return humanized + 3000 + Math.floor(Math.random() * 3000)
+    }
+    return humanized
   }
 
   shouldMiss(level: string, rarity?: string, elapsedSec?: number): boolean {

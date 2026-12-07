@@ -34,7 +34,7 @@ import type {
   QueueStatusResult,
   RoomPlayer,
 } from './match.types'
-import { aiDisplayName, buildBattle4pPlayers, playerDisplayName } from './match.presenter'
+import { buildBattle4pPlayers, playerDisplayName, publicUserId } from './match.presenter'
 import {
   COUNTDOWN_SEC,
   DISCONNECT_GRACE_MS,
@@ -44,7 +44,9 @@ import {
   QUEUE_ENTRY_TTL_SECONDS,
   QUEUE_LOCK_TTL_SECONDS,
   QUEUE_STALE_MS,
-  QUEUE_TIMEOUT_MS,
+  AI_JOIN_STAGGER_MS,
+  aiFillDelayMs,
+  resolveAiFillAt,
   WS_OPEN,
 } from './match.constants'
 import {
@@ -158,6 +160,8 @@ export class MatchService implements OnModuleDestroy {
     await this.cancelQueue4p(userId)
     const user = await this.userRepo.findOne({ where: { id: userId } })
     const tier = Math.min(Math.max(user?.rankTier ?? 1, 1), 7)
+    const now = Date.now()
+    const aiFillAt = now + aiFillDelayMs(mode, size)
     if (size === 4) {
       const queueKey = `match_queue_4p:${mode}:${tier}`
       const metaKey = `match_queue_4p_meta:${userId}`
@@ -168,9 +172,10 @@ export class MatchService implements OnModuleDestroy {
         metaKey,
         userId.toString(),
         tier.toString(),
-        Date.now().toString(),
+        now.toString(),
         mode,
         QUEUE_ENTRY_TTL_SECONDS.toString(),
+        aiFillAt.toString(),
       )
       await this.tryPairQueue4p(tier, mode)
     } else {
@@ -183,9 +188,10 @@ export class MatchService implements OnModuleDestroy {
         metaKey,
         userId.toString(),
         tier.toString(),
-        Date.now().toString(),
+        now.toString(),
         mode,
         QUEUE_ENTRY_TTL_SECONDS.toString(),
+        aiFillAt.toString(),
       )
       await this.tryPairQueue(tier, mode)
     }
@@ -304,14 +310,15 @@ export class MatchService implements OnModuleDestroy {
         const entry = picked[0]
         const metaKey = `${metaPrefix}${entry.uid}`
         const meta = await this.redis.hgetall(metaKey)
-        const elapsed = Date.now() - Number.parseInt(meta.enqueuedAt || '0', 10)
-        if (elapsed > QUEUE_TIMEOUT_MS) {
+        if (Date.now() >= resolveAiFillAt(meta, mode, 2)) {
           if (!isUserConnected(this.userClients, entry.uid)) {
             await this.redis.lrem(key, 0, entry.idStr)
             await this.redis.del(metaKey)
             return
           }
           try {
+            const waitSec = Math.max(0, Math.round((Date.now() - Number.parseInt(meta.enqueuedAt || '0', 10)) / 1000))
+            this.logger.log(`AI fill 1v1 user=${entry.uid} mode=${mode} wait=${waitSec}s`)
             await this.setupMatchWithAi(entry.uid, mode)
             await this.redis.lrem(key, 0, entry.idStr)
             await this.redis.del(metaKey)
@@ -390,8 +397,9 @@ export class MatchService implements OnModuleDestroy {
       }
       if (picked.length === 0) return
       const firstMeta = await this.redis.hgetall(`${metaPrefix}${picked[0].uid}`)
-      const elapsed = Date.now() - Number.parseInt(firstMeta.enqueuedAt || '0', 10)
-      if (elapsed <= QUEUE_TIMEOUT_MS) {
+      const fillAt = resolveAiFillAt(firstMeta, mode, 4)
+      const fillStaggerMs = Math.max(0, 4 - picked.length - 1) * AI_JOIN_STAGGER_MS
+      if (Date.now() < fillAt + fillStaggerMs) {
         for (const entry of picked) {
           await this.releaseQueueUser(`${metaPrefix}${entry.uid}`, entry.token)
         }
@@ -405,13 +413,36 @@ export class MatchService implements OnModuleDestroy {
         return
       }
       const averageTier = await avgTier(this.userRepo, userIds)
-      const aiLevel = this.aiService.levelForAvgTier(averageTier)
+      const baseLevel = this.aiService.levelForAvgTier(averageTier)
+      const levelOrder = ['L1', 'L2', 'L3', 'L4', 'L5']
+      const baseLevelIndex = Math.max(0, levelOrder.indexOf(baseLevel))
       const aiIds: number[] = []
       for (let i = userIds.length; i < 4; i += 1) aiIds.push(this.nextAiId())
+      // 4 人局的 AI 不要同一强度：按基础等级上下浮动一级，分数轨迹更自然。
+      const aiLevels = new Map(
+        aiIds.map((id, index) => {
+          const offset = aiIds.length <= 1
+            ? 0
+            : aiIds.length === 2
+              ? (index === 0 ? -1 : 1)
+              : index - 1
+          return [
+            id,
+            levelOrder[
+              Math.min(
+                levelOrder.length - 1,
+                Math.max(0, baseLevelIndex + offset),
+              )
+            ],
+          ]
+        }),
+      )
       try {
+        const waitSec = Math.max(0, Math.round((Date.now() - Number.parseInt(firstMeta.enqueuedAt || '0', 10)) / 1000))
+        this.logger.log(`AI fill 4p mode=${mode} humans=${userIds.length} wait=${waitSec}s`)
         await this.setupMatch4p(
           [...userIds, ...aiIds],
-          new Map(aiIds.map((id) => [id, aiLevel])),
+          aiLevels,
           mode,
         )
         for (const entry of picked) await this.redis.lrem(key, 0, entry.idStr)
@@ -472,8 +503,9 @@ export class MatchService implements OnModuleDestroy {
       throw new Error('player offline before AI match setup')
     }
     const user = await this.userRepo.findOne({ where: { id: userId } })
-    const tier = user?.rankTier ?? 1
+    const tier = Math.min(Math.max(user?.rankTier ?? 1, 1), 7)
     const aiLevel = this.aiService.levelForAvgTier(tier)
+    const aiRankTier = tier
     const aiId = this.nextAiId()
     const gridEntity = await this.gridPoolService.acquire('standard')
     if (!gridEntity) throw new NotFoundException('暂无可用网格')
@@ -494,12 +526,12 @@ export class MatchService implements OnModuleDestroy {
     const pool = this.aiService.buildCandidatePool(potentialWithRarity, aiLevel)
     const room: MatchRoom = {
       matchId, type: 'pvp_1v1', mode, grid: gridEntity.grid, size: gridEntity.size, duration: MATCH_DURATION,
-      players: new Map([[userId, { sid: sessionHuman.matchSessionId, clientConnected: true, isAi: false }], [aiId, { sid: sessionAi.matchSessionId, clientConnected: true, isAi: true, aiLevel }]]),
+      players: new Map([[userId, { sid: sessionHuman.matchSessionId, clientConnected: true, isAi: false }], [aiId, { sid: sessionAi.matchSessionId, clientConnected: true, isAi: true, aiLevel, rankTier: aiRankTier }]]),
       status: 'countdown', remainingSec: MATCH_DURATION + COUNTDOWN_SEC, lastScores: new Map([[userId, 0], [aiId, 0]]), aiTimers: new Map(), aiPools: new Map([[aiId, pool]]), aiIndices: new Map([[aiId, 0]]),
     }
     this.rooms.set(matchId, room); this.playerMatch.set(userId, matchId)
     this.logger.log(`Match ${matchId}: user ${userId} vs AI ${aiId} ${aiLevel}`)
-    this.sendMatchStart(room, userId, sessionHuman.matchSessionId, null, aiId, aiLevel)
+    this.sendMatchStart(room, userId, sessionHuman.matchSessionId, null, aiId)
     setTimeout(() => {
       const r = this.rooms.get(matchId); if (!r || r.status !== 'countdown') return
       r.status = 'playing'; r.remainingSec = MATCH_DURATION; r.ticker = setInterval(() => void this.tick(matchId), 1000)
@@ -542,18 +574,30 @@ export class MatchService implements OnModuleDestroy {
     const lastScores = new Map<number, number>()
     const aiPools = new Map<number, Array<{ word: string; rarity: string; length: number; score: number }>>()
     const aiIndices = new Map<number, number>()
+    const humanTiers = [...humanMap.values()].map((user) => Math.min(Math.max(user.rankTier ?? 1, 1), 7))
+    const baseTier = humanTiers.length > 0
+      ? Math.round(humanTiers.reduce((sum, tier) => sum + tier, 0) / humanTiers.length)
+      : 1
+    const aiTotal = sessions.filter((entry) => entry.userId < 0).length
+    const aiTierOffsets = aiTotal === 1 ? [0] : aiTotal === 2 ? [-1, 1] : [-1, 0, 1]
+    let aiIndex = 0
     const samplePotential = JSON.parse(await this.redis.hget(`match_session:${sessions[0].sid}`, 'potentialWordsWithRarity') ?? '[]') as Array<{ word: string; rarity: string; length: number }>
     for (const { userId, sid } of sessions) {
       const isAi = userId < 0
       const lvl = isAi ? (aiLevelMap?.get(userId) ?? 'L3') : undefined
       const human = isAi ? undefined : humanMap.get(userId)
+      const aiRankTier = Math.min(
+        7,
+        Math.max(1, baseTier + (isAi ? aiTierOffsets[aiIndex] ?? 0 : 0)),
+      )
+      if (isAi) aiIndex += 1
       players.set(userId, {
         sid,
         clientConnected: true,
         isAi,
         aiLevel: lvl,
         nickname: human?.nickname || undefined,
-        rankTier: human?.rankTier ?? 1,
+        rankTier: isAi ? aiRankTier : human?.rankTier ?? 1,
       })
       lastScores.set(userId, 0)
       if (isAi && lvl) {
@@ -579,9 +623,10 @@ export class MatchService implements OnModuleDestroy {
     }, COUNTDOWN_SEC * 1000)
   }
 
-  private sendMatchStart(room: MatchRoom, myUserId: number, mySid: string, opponent: UserEntity | null, aiId?: number, aiLevel?: string): void {
+  private sendMatchStart(room: MatchRoom, myUserId: number, mySid: string, opponent: UserEntity | null, aiId?: number): void {
     if (aiId !== undefined) {
-      this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: aiDisplayName(aiLevel), rankTier: 1 }, isAi: true, aiLevel })
+      const ai = room.players.get(aiId)
+      this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: playerDisplayName(aiId, ai), rankTier: ai?.rankTier ?? 1 } })
       return
     }
     this.broadcastToUser(myUserId, 'match_start', { matchId: room.matchId, mode: room.mode, grid: room.grid, size: room.size, duration: room.duration, mySid, opponent: { nickname: opponent?.nickname ?? `玩家${opponent?.id ?? ''}`, rankTier: opponent?.rankTier ?? 1 } })
@@ -673,8 +718,9 @@ export class MatchService implements OnModuleDestroy {
     // 只有 ranked 模式改变段位；casual/AI 兜底不影响排位分。
     if (room.mode === 'ranked') {
       try {
-        const oppTierA = isAiB ? 1 : (await this.userRepo.findOne({ where: { id: bId } }))?.rankTier ?? 1
-        const oppTierB = isAiA ? 1 : (await this.userRepo.findOne({ where: { id: aId } }))?.rankTier ?? 1
+        // AI 使用其展示段位参与结算，避免高段位玩家刷 1 段 AI。
+        const oppTierA = isAiB ? (pb.rankTier ?? 1) : (await this.userRepo.findOne({ where: { id: bId } }))?.rankTier ?? 1
+        const oppTierB = isAiA ? (pa.rankTier ?? 1) : (await this.userRepo.findOne({ where: { id: aId } }))?.rankTier ?? 1
         if (effectiveWinner === 0) {
           await this.rankService.updateRankAfterMatch(aId, oppTierA, 'draw', statsA.score)
           await this.rankService.updateRankAfterMatch(bId, oppTierB, 'draw', statsB.score)
@@ -700,8 +746,9 @@ export class MatchService implements OnModuleDestroy {
       await this.handleSettlementFailure(matchId, room, ids, error)
       return
     }
-    const endA = { matchId, winnerUserId, won: effectiveWinner === 1, forfeit: forfeitUserId !== undefined, forfeitReason: forfeitUserId !== undefined ? forfeitReason : null, opponentForfeit: forfeitUserId === bId, my: statsA, opponent: statsB }
-    const endB = { matchId, winnerUserId, won: effectiveWinner === 2, forfeit: forfeitUserId !== undefined, forfeitReason: forfeitUserId !== undefined ? forfeitReason : null, opponentForfeit: forfeitUserId === aId, my: statsB, opponent: statsA }
+    const publicWinnerUserId = winnerUserId === null ? null : publicUserId(winnerUserId)
+    const endA = { matchId, winnerUserId: publicWinnerUserId, won: effectiveWinner === 1, forfeit: forfeitUserId !== undefined, forfeitReason: forfeitUserId !== undefined ? forfeitReason : null, opponentForfeit: forfeitUserId === bId, my: statsA, opponent: statsB }
+    const endB = { matchId, winnerUserId: publicWinnerUserId, won: effectiveWinner === 2, forfeit: forfeitUserId !== undefined, forfeitReason: forfeitUserId !== undefined ? forfeitReason : null, opponentForfeit: forfeitUserId === aId, my: statsB, opponent: statsA }
     room.lastMatchEnd = endA
     this.broadcastToUser(aId, 'match_end', endA)
     this.broadcastToUser(bId, 'match_end', endB)
@@ -777,10 +824,14 @@ export class MatchService implements OnModuleDestroy {
     if (room.mode === 'ranked') {
       for (const uid of ids) {
         if (uid <= 0) continue
-        const opponentIds = ids.filter((other) => other > 0 && other !== uid)
+        const opponentIds = ids.filter((other) => other !== uid)
         let tierSum = 0
         for (const opponentId of opponentIds) {
-          tierSum += (await this.userRepo.findOne({ where: { id: opponentId } }))?.rankTier ?? 1
+          const opponent = room.players.get(opponentId)
+          const tier = opponentId < 0
+            ? opponent?.rankTier ?? 1
+            : (await this.userRepo.findOne({ where: { id: opponentId } }))?.rankTier ?? 1
+          tierSum += tier
         }
         const oppAvg = opponentIds.length > 0 ? Math.round(tierSum / opponentIds.length) : 1
         const r = ranks.get(uid)!
@@ -810,8 +861,8 @@ export class MatchService implements OnModuleDestroy {
     for (const uid of ids) if (uid > 0) {
       const myStats = statsMap.get(uid)!
       const myRank = ranks.get(uid)!
-      const allRanks = sorted.map(id => ({ userId: id, nickname: playerDisplayName(id, room.players.get(id)), score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, rank: ranks.get(id)!, isAi: id < 0, aiLevel: room.players.get(id)!.aiLevel ?? null }))
-      this.broadcastToUser(uid, 'match_end_4p', { matchId, myRank, won: myRank === 1, forfeit: forfeitUserId === uid, forfeitReason: forfeitUserId === uid ? forfeitReason : null, my: myStats, ranks: allRanks, winnerUserId: winnerId })
+      const allRanks = sorted.map(id => ({ userId: publicUserId(id), nickname: playerDisplayName(id, room.players.get(id)), score: statsMap.get(id)!.score, rareCount: statsMap.get(id)!.rareCount, rank: ranks.get(id)! }))
+      this.broadcastToUser(uid, 'match_end_4p', { matchId, myRank, won: myRank === 1, forfeit: forfeitUserId === uid, forfeitReason: forfeitUserId === uid ? forfeitReason : null, my: myStats, ranks: allRanks, winnerUserId: publicUserId(winnerId) })
     }
     for (const uid of ids) if (uid > 0) this.playerMatch.delete(uid)
     this.rooms.delete(matchId)
@@ -971,11 +1022,8 @@ export class MatchService implements OnModuleDestroy {
     const oppSid = room.players.get(opponentId)!.sid
     const oppSession = await this.redis.hgetall(`match_session:${oppSid}`)
     const oppScore = parseInt(oppSession.score || '0', 10)
-    if (isAiOpp) {
-      this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: aiDisplayName(room.players.get(opponentId)?.aiLevel), rankTier: 1 } })
-    } else {
-      this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: opponent?.nickname ?? `玩家${opponentId}`, rankTier: opponent?.rankTier ?? 1 } })
-    }
+    const oppPlayer = room.players.get(opponentId)!
+    this.broadcastToUser(userId, 'match_restore', { matchId, remainingSec: room.remainingSec, myScore, opponentScore: oppScore, grid: room.grid, size: room.size, mySid: player.sid, opponent: { nickname: isAiOpp ? playerDisplayName(opponentId, oppPlayer) : opponent?.nickname ?? `玩家${opponentId}`, rankTier: isAiOpp ? oppPlayer.rankTier ?? 1 : opponent?.rankTier ?? 1 } })
   }
 
   private leaveMatch(userId: number, matchId: string): void {

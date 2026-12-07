@@ -257,15 +257,14 @@ export interface Battle4pPlayerView {
   userId: number
   nickname: string
   rankTier: number
-  isAi: boolean
   isMe: boolean
-  aiLevel?: string
 }
 
 export interface MatchQueueResponse {
   status: 'queued' | 'matched' | 'timeout'
   matchId?: string
   elapsedSec?: number
+  progress?: { joined: number; total: number }
   grid?: string[][]
   size?: number
   duration?: number

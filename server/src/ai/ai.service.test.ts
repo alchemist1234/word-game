@@ -42,4 +42,14 @@ describe('AiService L1-L5 configuration', () => {
       expect(pool[i - 1].score).toBeGreaterThanOrEqual(pool[i].score)
     }
   })
+
+  it('humanizes intervals with a floor and occasional thinking pause', () => {
+    const service = new AiService(runtime)
+    jest.spyOn(Math, 'random').mockReturnValue(0.99)
+    const interval = service.randomInterval('L5')
+    expect(interval).toBeGreaterThanOrEqual(2500)
+    expect(interval).toBeLessThanOrEqual(3100)
+    jest.spyOn(Math, 'random').mockReturnValue(0)
+    expect(service.randomInterval('L5')).toBeGreaterThanOrEqual(5500)
+  })
 })

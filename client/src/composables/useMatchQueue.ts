@@ -19,6 +19,7 @@ export function useMatchQueue(options: MatchQueueOptions) {
   const queueSize = size === 4 ? 4 : undefined
   const queuing = ref(false)
   const queueError = ref('')
+  const queueProgress = ref<NonNullable<MatchQueueResponse['progress']> | null>(null)
   let queueTimer: ReturnType<typeof setInterval> | null = null
   let polling = false
   let matchedMisses = 0
@@ -32,6 +33,7 @@ export function useMatchQueue(options: MatchQueueOptions) {
       queueTimer = null
     }
     queuing.value = false
+    queueProgress.value = null
   }
 
   async function startQueue(): Promise<void> {
@@ -40,6 +42,7 @@ export function useMatchQueue(options: MatchQueueOptions) {
     matchedMisses = 0
     queuing.value = true
     queueError.value = ''
+    queueProgress.value = null
     try {
       let payload: { size?: number; mode?: string } = {}
       if (size === 4) payload = { size: 4 }
@@ -65,6 +68,7 @@ export function useMatchQueue(options: MatchQueueOptions) {
             options.timeoutMessage ?? '未匹配到对手，请重试'
           return
         }
+        queueProgress.value = response.progress ?? null
         if (response.status === 'matched') {
           let applied = false
           try {
@@ -103,5 +107,5 @@ export function useMatchQueue(options: MatchQueueOptions) {
 
   onUnmounted(stopQueue)
 
-  return { queuing, queueError, startQueue, stopQueue, cancelQueue }
+  return { queuing, queueError, queueProgress, startQueue, stopQueue, cancelQueue }
 }
