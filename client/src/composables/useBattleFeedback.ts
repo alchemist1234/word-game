@@ -17,6 +17,15 @@ export function useBattleFeedback(options: BattleFeedbackOptions = {}) {
   let feedbackTimer: ReturnType<typeof setTimeout> | null = null
   let floatTimer: ReturnType<typeof setTimeout> | null = null
 
+  function scheduleFeedbackClear(ms: number, onlyManaged = true): void {
+    if (onlyManaged && !manageFeedback) return
+    if (feedbackTimer) clearTimeout(feedbackTimer)
+    feedbackTimer = setTimeout(() => {
+      feedbackTimer = null
+      store.clearFeedback()
+    }, ms)
+  }
+
   /** 新一轮反馈开始前取消旧计时，避免旧状态把新反馈提前清掉。 */
   function clearTimers() {
     if (failTimer) {
@@ -52,12 +61,18 @@ export function useBattleFeedback(options: BattleFeedbackOptions = {}) {
               floatVisible.value = false
             }, 800)
           }
-          feedbackTimer = setTimeout(() => {
-            feedbackTimer = null
-            store.clearFeedback()
-          }, 800)
+          scheduleFeedbackClear(800)
         }
       } else if (feedback === 'fail') {
+        if (
+          store.lastFailReason === 'not_in_dict' ||
+          store.lastFailReason === 'cooldown'
+        ) {
+          // 未收录/停顿不是失败：不闪屏不播失败音，但必须清理 lastFeedback，
+          // 否则下一轮真实失败再次写入 'fail' 时 watch 不会触发。
+          scheduleFeedbackClear(600, false)
+          return
+        }
         failFlash.value = true
         playFail()
         if (typeof uni.vibrateShort === 'function') {
@@ -75,12 +90,7 @@ export function useBattleFeedback(options: BattleFeedbackOptions = {}) {
           store.clearFeedback()
         }, 350)
       } else if (feedback === 'duplicate') {
-        if (manageFeedback) {
-          feedbackTimer = setTimeout(() => {
-            feedbackTimer = null
-            store.clearFeedback()
-          }, 600)
-        }
+        scheduleFeedbackClear(600)
       }
     },
   )

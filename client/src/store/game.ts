@@ -33,6 +33,7 @@ let successTimer: ReturnType<typeof setTimeout> | null = null
 let cooldownTimer: ReturnType<typeof setInterval> | null = null
 const SUCCESS_HIGHLIGHT_MS = 800
 const COOLDOWN_TICK_MS = 100
+const GUESS_PAUSE_LABEL = '猜词过快'
 
 interface PendingWord {
   requestId: string
@@ -51,14 +52,13 @@ export const useGameStore = defineStore('game', () => {
   const score = ref(0)
   const timeLeft = ref(GAME_DURATION)
   const lastFeedback = ref<'success' | 'fail' | 'duplicate' | null>(null)
-  /** 服务端要求等待的剩余毫秒数（连续猜错冷却/提交节流） */
+  /** 短时高频猜错后的提交停顿剩余毫秒数 */
   const cooldownLeft = ref(0)
-  const cooldownLabel = ref('冷却')
+  const cooldownLabel = ref(GUESS_PAUSE_LABEL)
   const lastFloatScore = ref<number | null>(null)
   const lastFoundRarity = ref<string | null>(null)
   // 迭代9-1：本局未收录词（not_in_dict 去重记录，供结算页申请收录）
   const invalidAttempts = ref<Array<{ word: string; cells: CellPos[] }>>([])
-  const invalidCounts = ref<Record<string, number>>({})
   const lastFailWord = ref<string | null>(null)
   const lastFailReason = ref<string | null>(null)
   const appliedWords = ref<string[]>([])
@@ -76,11 +76,9 @@ export const useGameStore = defineStore('game', () => {
   const firstClear = ref(false)
   const newUnlocked = ref<string[]>([])
 
-  /** 迭代9-1：记录一次未收录失败，同一词提交满2次才列入申请视野 */
+  /** 首次未收录即列入申请视野；同局同词只记一次 */
   function trackInvalidAttempt(word: string, cells: CellPos[]) {
-    const count = (invalidCounts.value[word] ?? 0) + 1
-    invalidCounts.value[word] = count
-    if (count >= 2 && !invalidAttempts.value.some((a) => a.word === word)) {
+    if (!invalidAttempts.value.some((a) => a.word === word)) {
       invalidAttempts.value.push({ word, cells })
     }
   }
@@ -113,13 +111,12 @@ export const useGameStore = defineStore('game', () => {
       cooldownTimer = null
     }
     cooldownLeft.value = 0
-    cooldownLabel.value = '冷却'
+    cooldownLabel.value = GUESS_PAUSE_LABEL
   }
 
-  function setCooldown(ms: number, label = '冷却') {
+  function setCooldown(ms: number) {
     if (!Number.isFinite(ms) || ms <= 0) return
-    selectedCells.value = []
-    cooldownLabel.value = label
+    cooldownLabel.value = GUESS_PAUSE_LABEL
     const deadline = Date.now() + Math.ceil(ms)
     const update = (): void => {
       cooldownLeft.value = Math.max(0, deadline - Date.now())
@@ -339,7 +336,6 @@ export const useGameStore = defineStore('game', () => {
     isBossLevel.value = false
     levelMercy.value = false
     invalidAttempts.value = []
-    invalidCounts.value = {}
     lastFailWord.value = null
     lastFailReason.value = null
     appliedWords.value = []
@@ -499,7 +495,7 @@ export const useGameStore = defineStore('game', () => {
   }
 
   function selectCell(cell: CellPos) {
-    if (phase.value !== 'playing' || settling.value || cooldownLeft.value > 0) return
+    if (phase.value !== 'playing' || settling.value) return
     // 新一次划词立即收起上一次的红色失败路径
     clearFailureDisplay()
     // 词库只收录 2-6 字词：满 6 字后忽略后续格子，划词不会长到提交非法数据
@@ -538,7 +534,11 @@ export const useGameStore = defineStore('game', () => {
   /** WebSocket 提词：优先 WS，WS 未连接/超时回退 HTTP，保证每日/好友等同体验 */
   async function submitSelection() {
     if (phase.value !== 'playing' || settling.value) return
-    if (cooldownLeft.value > 0) return
+    if (cooldownLeft.value > 0) {
+      selectedCells.value = []
+      uni.showToast({ title: '停顿中，稍后再试', icon: 'none', duration: 800 })
+      return
+    }
     const cells = [...selectedCells.value]
     const word = currentWord.value
     selectedCells.value = []
@@ -630,10 +630,7 @@ export const useGameStore = defineStore('game', () => {
       lastFailWord.value = pending.word
       lastFailReason.value = reason
       if ((res.retryAfterMs ?? 0) > 0) {
-        setCooldown(
-          res.retryAfterMs as number,
-          reason === 'too_fast' ? '过快' : '冷却',
-        )
+        setCooldown(res.retryAfterMs as number)
       }
       setFailure(pending.word, reason, pending.cells)
       if (res.reason === 'not_in_dict') {

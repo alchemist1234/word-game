@@ -5,6 +5,7 @@ import { In, type Repository } from 'typeorm'
 import type { AiService } from '../ai/ai.service'
 import type { UserEntity } from '../user/user.entity'
 import { SUBMIT_WORD_SCRIPT } from '../game/redis-scripts'
+import { invalidWindowKeys } from '../game/guess-guard'
 import { CANCEL_QUEUE_SCRIPT } from './match.redis'
 import {
   AI_JOIN_STAGGER_MS,
@@ -320,10 +321,11 @@ export function startAiDriving(
     try {
       raw = await deps.redis.eval(
         SUBMIT_WORD_SCRIPT,
-        3,
+        4,
         sessionKey,
         foundKey,
         `${sessionKey}:end-lock`,
+        invalidWindowKeys(sessionKey).window,
         entry.word,
         entry.score.toString(),
         Date.now().toString(),

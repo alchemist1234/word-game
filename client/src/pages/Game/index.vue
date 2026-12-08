@@ -607,9 +607,9 @@ watch(
         <view class="topbar-left">
           <text class="timer" :class="{ 'timer-low': isLowTime }">{{ timeText }}</text>
           <text v-if="store.isBossLevel" class="boss-label">Boss</text>
-          <text v-if="store.cooldownLeft > 0" class="cooldown-badge">
-            {{ store.cooldownLabel }} {{ Math.ceil(store.cooldownLeft / 1000) }}s
-          </text>
+          <view v-if="store.cooldownLeft > 0" class="cooldown-banner">
+            {{ store.cooldownLabel }} · {{ Math.ceil(store.cooldownLeft / 1000) }}s 后可继续
+          </view>
         </view>
         <view class="topbar-right">
           <SoundToggle />
@@ -816,14 +816,23 @@ watch(
   gap: 8rpx;
   flex: none;
 }
-.cooldown-badge {
-  font-size: 20rpx;
-  color: #8a6d1f;
+.cooldown-banner {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--window-top, 0px) + 24rpx);
+  transform: translateX(-50%);
+  z-index: 100;
+  max-width: 88vw;
+  box-sizing: border-box;
+  padding: 10rpx 24rpx;
+  border-radius: 24rpx;
   background: #fff4cc;
   border: 1rpx solid #e0b84a;
-  border-radius: 16rpx;
-  padding: 2rpx 10rpx;
+  color: #8a6d1f;
+  font-size: 24rpx;
+  font-weight: bold;
   white-space: nowrap;
+  pointer-events: none;
 }
 .topbar-right {
   display: flex;

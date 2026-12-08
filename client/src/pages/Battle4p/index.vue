@@ -63,6 +63,9 @@ const grid = computed(() => store.grid)
 const sortedFoundWords = computed(() => sortByScore(store.foundWords))
 const failureText = computed(() => formatFailureNotice(store.failureNotice))
 const isDuplicateNotice = computed(() => isDuplicateFailure(store.failureNotice))
+const isUnlistedNotice = computed(
+  () => store.failureNotice?.reason === 'not_in_dict',
+)
 const duplicateWord = computed(() =>
   isDuplicateNotice.value ? store.failureNotice?.word ?? '' : '',
 )
@@ -145,14 +148,14 @@ onBackPress(() => {
           <text class="side-rank-4p">#{{ p.rank || '-' }}</text>
         </view>
         <view class="timer-4p">{{ remainingText }}</view>
-        <text v-if="store.cooldownLeft > 0" class="cooldown-badge">
-          {{ store.cooldownLabel }} {{ Math.ceil(store.cooldownLeft / 1000) }}s
-        </text>
+        <view v-if="store.cooldownLeft > 0" class="cooldown-banner">
+          {{ store.cooldownLabel }} · {{ Math.ceil(store.cooldownLeft / 1000) }}s 后可继续
+        </view>
       </view>
 
       <view class="current-word">
         <text v-if="store.currentWord" class="word-text">{{ store.currentWord }}</text>
-        <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : 'word-error'">{{ failureText }}</text>
+        <text v-else-if="failureText" class="word-text" :class="isDuplicateNotice ? 'word-duplicate' : isUnlistedNotice ? 'word-unlisted' : 'word-error'">{{ failureText }}</text>
         <text v-else-if="!floatVisible" class="word-placeholder">滑动连接相邻汉字</text>
         <view v-if="floatScore !== null" class="float-score" :class="{ 'float-show': floatVisible }">
           +{{ floatScore }}
@@ -205,7 +208,8 @@ onBackPress(() => {
 .side-score-4p{font-size:32rpx;font-weight:bold;color:#3a2e2e}
 .side-rank-4p{font-size:18rpx;color:#e67e22}
 .timer-4p{width:100%;text-align:center;font-size:30rpx;font-weight:bold;color:#d94a4a;margin-top:8rpx}
-.cooldown-badge{align-self:center;font-size:20rpx;color:#8a6d1f;background:#fff4cc;border:1rpx solid #e0b84a;border-radius:16rpx;padding:2rpx 10rpx;white-space:nowrap}
+.cooldown-banner{position:fixed;left:50%;top:calc(var(--window-top, 0px) + 24rpx);transform:translateX(-50%);z-index:100;max-width:88vw;box-sizing:border-box;padding:10rpx 24rpx;border-radius:24rpx;background:#fff4cc;border:1rpx solid #e0b84a;color:#8a6d1f;font-size:24rpx;font-weight:bold;white-space:nowrap;pointer-events:none}
+.word-text.word-unlisted{font-size:30rpx;letter-spacing:2rpx;color:#b8860b}
 .current-word{position:relative;height:72rpx;display:flex;align-items:center;justify-content:center;margin:16rpx 0}
 .word-text{font-size:40rpx;font-weight:bold;color:#3a2e2e;letter-spacing:8rpx}
 .word-error{font-size:30rpx;letter-spacing:2rpx;color:#d94a4a}

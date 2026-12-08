@@ -1,18 +1,28 @@
 import { describe, expect, it } from '@jest/globals'
-import { FREE_INVALID_GUESSES, invalidCooldownMs } from './guess-guard'
+import {
+  INVALID_GUESS_LIMIT,
+  INVALID_GUESS_PAUSE_MS,
+  invalidPauseMs,
+  invalidWindowKeys,
+} from './guess-guard'
 
-describe('invalidCooldownMs', () => {
-  it('leaves the first two invalid guesses free', () => {
-    expect(invalidCooldownMs(0)).toBe(0)
-    expect(invalidCooldownMs(1)).toBe(0)
-    expect(invalidCooldownMs(FREE_INVALID_GUESSES)).toBe(0)
+describe('invalidPauseMs', () => {
+  it('does not pause below the burst threshold', () => {
+    expect(invalidPauseMs(1)).toBe(0)
+    expect(invalidPauseMs(INVALID_GUESS_LIMIT - 1)).toBe(0)
   })
 
-  it('starts at 1.5s and grows by 1.5s, capped at 6s', () => {
-    expect(invalidCooldownMs(3)).toBe(1500)
-    expect(invalidCooldownMs(4)).toBe(3000)
-    expect(invalidCooldownMs(5)).toBe(4500)
-    expect(invalidCooldownMs(6)).toBe(6000)
-    expect(invalidCooldownMs(20)).toBe(6000)
+  it('pauses once and does not accumulate with more guesses', () => {
+    expect(invalidPauseMs(INVALID_GUESS_LIMIT)).toBe(INVALID_GUESS_PAUSE_MS)
+    expect(invalidPauseMs(20)).toBe(INVALID_GUESS_PAUSE_MS)
+  })
+})
+
+describe('invalidWindowKeys', () => {
+  it('derives both keys from the session key', () => {
+    expect(invalidWindowKeys('match_session:abc')).toEqual({
+      window: 'match_session:abc:invalid-window',
+      sequence: 'match_session:abc:invalid-window:seq',
+    })
   })
 })

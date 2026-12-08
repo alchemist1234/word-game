@@ -19,7 +19,7 @@ import type { CellPos, Rarity } from '../grid-gen/types'
 import { REDIS_TOKEN } from '../common/redis.module'
 import { GridPoolEntity } from '../grid-pool/grid-pool.entity'
 import { AchievementService } from '../achievement/achievement.service'
-import { SUBMIT_THROTTLE_MS } from './guess-guard'
+import { EARLY_FAILURE_THROTTLE_MS, invalidWindowKeys } from './guess-guard'
 import { GameSettlementEntity } from './game-settlement.entity'
 import { OutboxService } from '../outbox/outbox.service'
 import {
@@ -137,9 +137,8 @@ export class GameService {
       potentialWords: JSON.stringify(raw.potentialWords),
       potentialWordsWithRarity: JSON.stringify(potentialWithRarity),
       score: '0',
-      invalidStreak: '0',
       cooldownUntil: '0',
-      lastInvalidAt: '0',
+      earlyBlockUntil: '0',
       userId: userId.toString(),
       duration: duration.toString(),
       isPerfect: '0',
@@ -234,6 +233,9 @@ export class GameService {
         retryAfterMs: Math.max(0, Number(gateValues[1] ?? 0)),
       }
     }
+    if (Number(session.earlyBlockUntil ?? 0) > now) {
+      return { valid: false, reason: 'word_not_match' }
+    }
 
     let grid: string[][]
     try {
@@ -259,24 +261,31 @@ export class GameService {
 
     const gridChars = cells.map((c) => grid[c.row][c.col]).join('')
     if (gridChars !== word) {
-      return this.buildInvalidResult(sessionKey, 'word_not_match')
+      await this.redis.hset(
+        sessionKey,
+        'earlyBlockUntil',
+        (now + EARLY_FAILURE_THROTTLE_MS).toString(),
+      )
+      return { valid: false, reason: 'word_not_match' }
     }
 
     // 潜在词池判定（会话快照，不查 PG）
     const potentialMap = this.buildPotentialMap(session)
     const entry = potentialMap.get(word)
     if (!entry) {
-      return this.buildInvalidResult(sessionKey, 'not_in_dict')
+      return this.buildInvalidResult(sessionKey)
     }
 
     const deadlineAt = this.getDeadlineAt(session)
 
+    const invalidKeys = invalidWindowKeys(sessionKey)
     const raw = await this.redis.eval(
       SUBMIT_WORD_SCRIPT,
-      3,
+      4,
       sessionKey,
       foundKey,
       `${sessionKey}:end-lock`,
+      invalidKeys.window,
       word,
       calcScore(entry.length, entry.rarity as Rarity).toString(),
       Date.now().toString(),
@@ -324,36 +333,34 @@ export class GameService {
     }
   }
 
-  /** 记录无效猜词并生成统一的失败响应；脚本异常时 fail-open。 */
-  private async buildInvalidResult(
-    sessionKey: string,
-    reason: 'word_not_match' | 'not_in_dict',
-  ): Promise<SubmitWordResult> {
+  /** 未收录词只记入短时窗口；窗口达到阈值才返回短暂停顿。 */
+  private async buildInvalidResult(sessionKey: string): Promise<SubmitWordResult> {
     try {
+      const invalidKeys = invalidWindowKeys(sessionKey)
       const raw = await this.redis.eval(
         RECORD_INVALID_GUESS_SCRIPT,
-        1,
+        3,
         sessionKey,
+        invalidKeys.window,
+        invalidKeys.sequence,
         Date.now().toString(),
-        SUBMIT_THROTTLE_MS.toString(),
-        SESSION_TTL.toString(),
       )
       const values = Array.isArray(raw) ? raw : []
       const status = String(values[0] ?? '')
       if (status === 'missing') {
         throw new NotFoundException('对局会话不存在或已过期')
       }
-      if (status === 'too_fast') {
+      if (status === 'cooldown') {
         return {
           valid: false,
-          reason: 'too_fast',
+          reason: 'cooldown',
           retryAfterMs: Math.max(0, Number(values[1] ?? 0)),
         }
       }
       const cooldownMs = Math.max(0, Number(values[2] ?? 0))
       return {
         valid: false,
-        reason,
+        reason: 'not_in_dict',
         ...(cooldownMs > 0 ? { retryAfterMs: cooldownMs } : {}),
       }
     } catch (error) {
@@ -361,7 +368,7 @@ export class GameService {
       this.logger.warn(
         `invalid guess record failed: ${(error as Error).message}`,
       )
-      return { valid: false, reason }
+      return { valid: false, reason: 'not_in_dict' }
     }
   }
 

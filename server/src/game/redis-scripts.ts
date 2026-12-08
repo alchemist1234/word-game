@@ -1,6 +1,7 @@
 import {
-  FREE_INVALID_GUESSES,
-  INVALID_COOLDOWN_TABLE,
+  INVALID_GUESS_LIMIT,
+  INVALID_GUESS_PAUSE_MS,
+  INVALID_GUESS_WINDOW_MS,
 } from './guess-guard'
 
 /**
@@ -11,6 +12,7 @@ export const SUBMIT_WORD_SCRIPT = `
 local sessionKey = KEYS[1]
 local foundKey = KEYS[2]
 local endLockKey = KEYS[3]
+local invalidWindowKey = KEYS[4]
 
 local word = ARGV[1]
 local baseScore = tonumber(ARGV[2])
@@ -61,10 +63,10 @@ local newScore = currentScore + delta
 redis.call('SADD', foundKey, word)
 redis.call('HSET', sessionKey,
   'score', tostring(newScore),
-  'invalidStreak', '0',
   'cooldownUntil', '0',
-  'lastInvalidAt', '0'
+  'earlyBlockUntil', '0'
 )
+redis.call('DEL', invalidWindowKey)
 if fields['nextDouble'] == '1' then
   redis.call('HSET', sessionKey, 'nextDouble', '0')
 end
@@ -122,33 +124,37 @@ return {'ok', '0'}
 
 export const RECORD_INVALID_GUESS_SCRIPT = `
 local sessionKey = KEYS[1]
+local windowKey = KEYS[2]
+local sequenceKey = KEYS[3]
 local now = tonumber(ARGV[1])
-local throttle = tonumber(ARGV[2])
-local ttl = tonumber(ARGV[3])
+local windowMs = ${INVALID_GUESS_WINDOW_MS}
+local limit = ${INVALID_GUESS_LIMIT}
+local pauseMs = ${INVALID_GUESS_PAUSE_MS}
 
 if redis.call('EXISTS', sessionKey) == 0 then
   return {'missing'}
 end
 
-local lastInvalidAt = tonumber(redis.call('HGET', sessionKey, 'lastInvalidAt')) or 0
-if lastInvalidAt > 0 and (now - lastInvalidAt) < throttle then
-  return {'too_fast', tostring(throttle - (now - lastInvalidAt))}
+local cooldownUntil = tonumber(redis.call('HGET', sessionKey, 'cooldownUntil')) or 0
+if cooldownUntil > now then
+  return {'cooldown', tostring(cooldownUntil - now)}
 end
 
-local streak = redis.call('HINCRBY', sessionKey, 'invalidStreak', 1)
+redis.call('ZREMRANGEBYSCORE', windowKey, '-inf', tostring(now - windowMs))
+local sequence = redis.call('INCR', sequenceKey)
+redis.call('ZADD', windowKey, tostring(now), tostring(now) .. ':' .. tostring(sequence))
+redis.call('PEXPIRE', windowKey, windowMs)
+redis.call('PEXPIRE', sequenceKey, windowMs)
+
+local count = redis.call('ZCARD', windowKey)
 local cooldownMs = 0
-if streak > ${FREE_INVALID_GUESSES} then
-  local cooldowns = {${INVALID_COOLDOWN_TABLE.join(',')}}
-  local index = streak
-  if index > #cooldowns then
-    index = #cooldowns
-  end
-  cooldownMs = cooldowns[index + 1]
+if count >= limit then
+  cooldownMs = pauseMs
   redis.call('HSET', sessionKey, 'cooldownUntil', tostring(now + cooldownMs))
+  redis.call('DEL', windowKey)
+  redis.call('DEL', sequenceKey)
 end
-redis.call('HSET', sessionKey, 'lastInvalidAt', tostring(now))
-redis.call('EXPIRE', sessionKey, ttl)
-return {'ok', tostring(streak), tostring(cooldownMs)}
+return {'ok', tostring(count), tostring(cooldownMs)}
 `
 
 export const ASSERT_END_LOCK_SCRIPT = `
