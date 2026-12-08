@@ -16,6 +16,7 @@ import { LeaderboardSnapshotEntity } from '../leaderboard/leaderboard-snapshot.e
 import { UserEntity } from '../user/user.entity'
 import { RankService } from '../rank/rank.service'
 import { AchievementService } from '../achievement/achievement.service'
+import { HistoryService } from '../history/history.service'
 
 const MAX_DAILY_ATTEMPTS = 3
 const DAILY_ATTEMPTS_EXHAUSTED = '今日挑战次数已用完'
@@ -64,6 +65,7 @@ export class DailyService implements OnModuleInit {
     private readonly dataSource: DataSource,
     private readonly rankService: RankService,
     private readonly achievementService: AchievementService,
+    private readonly historyService: HistoryService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -326,6 +328,7 @@ export class DailyService implements OnModuleInit {
     if (prior) {
       const all = await this.attemptRepo.find({ where: { date: today, userId } })
       const myBest = Math.max(...all.map((a) => a.score))
+      await this.recordDailyHistory(userId, prior, today)
       return {
         saved: true,
         score: prior.score,
@@ -401,6 +404,7 @@ export class DailyService implements OnModuleInit {
       await this.updateLeaderboard(`lb:season:${monthKey}`, userId, result.score)
     }
     const allAfter = await this.attemptRepo.find({ where: { date: today, userId } })
+    await this.recordDailyHistory(userId, savedAttempt, today)
     await this.achievementService.check(userId, 'daily', { count: allAfter.length })
     const myBest = Math.max(...allAfter.map((a) => a.score))
     return {
@@ -411,6 +415,23 @@ export class DailyService implements OnModuleInit {
       foundCount: savedAttempt.foundCount,
       foundWords: wasExisting ? [] : result.foundWords,
     }
+  }
+
+  private async recordDailyHistory(
+    userId: number,
+    attempt: DailyAttemptEntity,
+    date: string,
+  ): Promise<void> {
+    await this.historyService.record({
+      userId,
+      kind: 'daily',
+      sourceId: attempt.matchSessionId,
+      score: attempt.score,
+      outcome: 'daily',
+      foundCount: attempt.foundCount,
+      endedAt: attempt.createdAt,
+      summary: { title: '每日挑战', subtitle: date, date },
+    })
   }
 
   private async reserveDailyAttempt(

@@ -12,6 +12,7 @@ import { AiModule } from '../ai/ai.module'
 import { RankModule } from '../rank/rank.module'
 import { AchievementModule } from '../achievement/achievement.module'
 import { EconomyModule } from '../economy/economy.module'
+import { HistoryModule } from '../history/history.module'
 
 /**
  * 实时 1v1 对战模块（迭代6详细设计 §2.2）
@@ -28,6 +29,7 @@ import { EconomyModule } from '../economy/economy.module'
     RankModule,
     AchievementModule,
     EconomyModule,
+    HistoryModule,
     TypeOrmModule.forFeature([UserEntity, MatchEntity, MatchPlayerEntity]),
   ],
   controllers: [MatchController],

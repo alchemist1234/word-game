@@ -8,12 +8,14 @@ import { GameModule } from '../game/game.module'
 import { AuthModule } from '../auth/auth.module'
 import { UserEntity } from '../user/user.entity'
 import { AchievementModule } from '../achievement/achievement.module'
+import { HistoryModule } from '../history/history.module'
 
 @Module({
   imports: [
     GameModule,
     AuthModule,
     AchievementModule,
+    HistoryModule,
     TypeOrmModule.forFeature([ChallengeEntity, ChallengeAttemptEntity, UserEntity]),
   ],
   controllers: [ChallengeController],

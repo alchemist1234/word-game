@@ -22,6 +22,7 @@ import { AiService } from '../ai/ai.service'
 import { RankService } from '../rank/rank.service'
 import { AchievementService } from '../achievement/achievement.service'
 import { EconomyService } from '../economy/economy.service'
+import { HistoryService } from '../history/history.service'
 import {
   CLAIM_QUEUE_META_SCRIPT,
   ENQUEUE_QUEUE_SCRIPT,
@@ -99,6 +100,7 @@ export class MatchService implements OnModuleDestroy {
     private readonly rankService: RankService,
     private readonly achievementService: AchievementService,
     private readonly economyService: EconomyService,
+    private readonly historyService: HistoryService,
   ) {}
 
   private async acquireQueueLock(key: string): Promise<string | null> {
@@ -490,6 +492,16 @@ export class MatchService implements OnModuleDestroy {
     this.playerMatch.set(userIdA, matchId); this.playerMatch.set(userIdB, matchId)
     this.logger.log(`Match ${matchId}: user ${userIdA} vs ${userIdB}`)
     const [userA, userB] = await Promise.all([this.userRepo.findOne({ where: { id: userIdA } }), this.userRepo.findOne({ where: { id: userIdB } })])
+    const playerA = room.players.get(userIdA)
+    const playerB = room.players.get(userIdB)
+    if (playerA) {
+      playerA.nickname = userA?.nickname ?? undefined
+      playerA.rankTier = userA?.rankTier ?? 1
+    }
+    if (playerB) {
+      playerB.nickname = userB?.nickname ?? undefined
+      playerB.rankTier = userB?.rankTier ?? 1
+    }
     this.sendMatchStart(room, userIdA, sessionA.matchSessionId, userB)
     this.sendMatchStart(room, userIdB, sessionB.matchSessionId, userA)
     setTimeout(() => {
@@ -678,6 +690,7 @@ export class MatchService implements OnModuleDestroy {
     const ids = [...room.players.keys()]
     const [aId, bId] = ids
     const pa = room.players.get(aId)!, pb = room.players.get(bId)!
+    const isAiA = aId < 0, isAiB = bId < 0
     let statsA: PlayerStats
     let statsB: PlayerStats
     try {
@@ -709,7 +722,6 @@ export class MatchService implements OnModuleDestroy {
     }
     const rankA = effectiveWinner === 2 ? 2 : 1
     const rankB = effectiveWinner === 1 ? 2 : 1
-    const isAiA = aId < 0, isAiB = bId < 0
     const aiLevelA = pa.aiLevel ?? null, aiLevelB = pb.aiLevel ?? null
     await this.matchPlayerRepo.upsert([
       { matchId, userId: aId, score: statsA.score, rareCount: statsA.rareCount, rank: rankA, sid: pa.sid, isAi: isAiA, aiLevel: aiLevelA },
@@ -745,6 +757,52 @@ export class MatchService implements OnModuleDestroy {
     } catch (error) {
       await this.handleSettlementFailure(matchId, room, ids, error)
       return
+    }
+    const historyEndedAt = new Date()
+    const opponentA = playerDisplayName(bId, pb)
+    const opponentB = playerDisplayName(aId, pa)
+    const modeLabel = room.mode === 'ranked' ? '段位赛' : '休闲'
+    const outcomeFor = (side: 1 | 2): 'draw' | 'win' | 'lose' => {
+      if (effectiveWinner === 0) return 'draw'
+      return effectiveWinner === side ? 'win' : 'lose'
+    }
+    if (aId > 0) {
+      void this.historyService.record({
+        userId: aId,
+        kind: 'pvp_1v1',
+        sourceId: matchId,
+        score: statsA.score,
+        outcome: outcomeFor(1),
+        rank: effectiveWinner === 2 ? 2 : 1,
+        foundCount: statsA.foundWords.length,
+        endedAt: historyEndedAt,
+        summary: {
+          title: `1v1 · ${opponentA}`,
+          subtitle: modeLabel,
+          opponent: { nickname: opponentA, score: statsB.score },
+          forfeit: forfeitUserId !== undefined,
+          forfeitReason: forfeitReason ?? null,
+        },
+      })
+    }
+    if (bId > 0) {
+      void this.historyService.record({
+        userId: bId,
+        kind: 'pvp_1v1',
+        sourceId: matchId,
+        score: statsB.score,
+        outcome: outcomeFor(2),
+        rank: effectiveWinner === 1 ? 2 : 1,
+        foundCount: statsB.foundWords.length,
+        endedAt: historyEndedAt,
+        summary: {
+          title: `1v1 · ${opponentB}`,
+          subtitle: modeLabel,
+          opponent: { nickname: opponentB, score: statsA.score },
+          forfeit: forfeitUserId !== undefined,
+          forfeitReason: forfeitReason ?? null,
+        },
+      })
     }
     const publicWinnerUserId = winnerUserId === null ? null : publicUserId(winnerUserId)
     const endA = { matchId, winnerUserId: publicWinnerUserId, won: effectiveWinner === 1, forfeit: forfeitUserId !== undefined, forfeitReason: forfeitUserId !== undefined ? forfeitReason : null, opponentForfeit: forfeitUserId === bId, my: statsA, opponent: statsB }
@@ -857,6 +915,32 @@ export class MatchService implements OnModuleDestroy {
       await this.handleSettlementFailure(matchId, room, ids, error)
       return
     }
+    const historyRanks = sorted.map((id) => ({
+      nickname: playerDisplayName(id, room.players.get(id)),
+      score: statsMap.get(id)!.score,
+      rank: ranks.get(id)!,
+    }))
+    const historyEndedAt = new Date()
+    void this.historyService.recordMany(
+      ids.filter((uid) => uid > 0).map((uid) => ({
+        userId: uid,
+        kind: 'pvp_4p' as const,
+        sourceId: matchId,
+        score: statsMap.get(uid)!.score,
+        outcome: 'rank' as const,
+        rank: ranks.get(uid)!,
+        foundCount: statsMap.get(uid)!.foundWords.length,
+        endedAt: historyEndedAt,
+        summary: {
+          title: '4 人混战',
+          subtitle: room.mode === 'ranked' ? '段位赛' : '休闲',
+          ranks: historyRanks,
+          myRank: ranks.get(uid)!,
+          forfeit: forfeitUserId !== undefined,
+          forfeitReason: forfeitUserId !== undefined ? forfeitReason ?? null : null,
+        },
+      })),
+    )
     // broadcast to each human
     for (const uid of ids) if (uid > 0) {
       const myStats = statsMap.get(uid)!

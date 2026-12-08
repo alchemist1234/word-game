@@ -385,6 +385,25 @@ export async function submitDailyRequest(matchSessionId: string): Promise<DailyS
   return readJson(res, '提交每日挑战失败')
 }
 
+// ===== History API（最近对局） =====
+export interface HistoryItem {
+  id: string
+  kind: 'level' | 'daily' | 'challenge' | 'pvp_1v1' | 'pvp_4p'
+  title: string
+  subtitle: string | null
+  score: number
+  outcome: 'win' | 'lose' | 'draw' | 'rank' | 'stars' | 'challenge_win' | 'challenge_lose' | 'daily'
+  rank: number | null
+  stars: number | null
+  foundCount: number
+  opponent: { nickname: string; score: number } | null
+  endedAt: string
+}
+export async function fetchHistory(): Promise<{ items: HistoryItem[]; limited: boolean }> {
+  const res = await request('/history')
+  return readJson(res, '获取最近对局失败')
+}
+
 // ===== Leaderboard API（迭代7：排行榜） =====
 export interface LeaderboardResponse {
   type: string

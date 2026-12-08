@@ -14,6 +14,7 @@ import { UserProgressEntity } from '../user/user-progress.entity'
 import { REDIS_TOKEN } from '../common/redis.module'
 import { EconomyService } from '../economy/economy.service'
 import { AchievementService } from '../achievement/achievement.service'
+import { HistoryService } from '../history/history.service'
 import { DictionaryService } from '../dictionary/dictionary.service'
 import { generateGrid } from '../grid-gen/grid-gen'
 import { v4 as uuidv4 } from 'uuid'
@@ -63,6 +64,7 @@ export class LevelService {
     private readonly achievementService: AchievementService,
     private readonly dictionaryService: DictionaryService,
     private readonly configRuntime: ConfigRuntimeService,
+    private readonly historyService: HistoryService,
   ) {}
 
   /** 已发布关卡配置优先，未发布时使用文件默认值 */
@@ -343,6 +345,25 @@ export class LevelService {
       matchSessionId,
       stars,
     )
+    await this.historyService.record({
+      userId,
+      kind: 'level',
+      sourceId: matchSessionId,
+      score: result.score,
+      outcome: 'stars',
+      stars,
+      foundCount: result.foundWords.length,
+      endedAt: new Date(),
+      summary: {
+        title: `${cfg.id} ${cfg.title}`,
+        subtitle: cfg.boss
+          ? 'Boss 关'
+          : CHAPTER_TITLES[cfg.chapter] ?? `第${cfg.chapter}章`,
+        levelId: cfg.id,
+        objective: cfg.objective,
+        foundWords: result.foundWords.map((word) => word.word),
+      },
+    })
     // 成就钩子（8b）
     try {
       if (stars >= 1) {

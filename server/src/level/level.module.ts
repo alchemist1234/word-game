@@ -9,10 +9,12 @@ import { EconomyModule } from '../economy/economy.module'
 import { AchievementModule } from '../achievement/achievement.module'
 import { DictionaryModule } from '../dictionary/dictionary.module'
 import { ConfigRuntimeModule } from '../config/config-runtime.module'
+import { HistoryModule } from '../history/history.module'
 
 @Module({
   imports: [
     ConfigRuntimeModule,
+    HistoryModule,
     GameModule,
     AuthModule,
     EconomyModule,

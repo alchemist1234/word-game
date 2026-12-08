@@ -5,6 +5,7 @@ import { DailyChallengeEntity } from '../daily/daily-challenge.entity'
 import { DailyRewardClaimEntity } from '../daily/daily-reward-claim.entity'
 import { DictionaryEntity } from '../dictionary/dictionary.entity'
 import { GameSettlementEntity } from '../game/game-settlement.entity'
+import { GameHistoryEntity } from '../history/game-history.entity'
 import { GridPoolEntity } from '../grid-pool/grid-pool.entity'
 import { LeaderboardSnapshotEntity } from '../leaderboard/leaderboard-snapshot.entity'
 import { MatchPlayerEntity } from '../match/match-player.entity'
@@ -56,6 +57,7 @@ export const entities = [
   UserAchievementEntity,
   WordApplyEntity,
   GameSettlementEntity,
+  GameHistoryEntity,
   OutboxEventEntity,
   SeasonSettlementEntity,
   AdminUserEntity,

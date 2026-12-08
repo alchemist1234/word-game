@@ -43,6 +43,9 @@ function onLeaderboard() {
 function onChallengeRecords() {
   uni.navigateTo({ url: '/pages/ChallengeRecords/index' })
 }
+function onHistory() {
+  uni.navigateTo({ url: '/pages/History/index' })
+}
 function onInventory() {
   uni.navigateTo({ url: '/pages/Inventory/index' })
 }
@@ -108,6 +111,11 @@ function onLogout() {
         <text class="menu-icon challenge">邀</text>
         <text class="menu-label">我的挑战</text>
         <text class="menu-desc">好友挑战记录</text>
+      </view>
+      <view class="menu-item" @tap="onHistory">
+        <text class="menu-icon history">录</text>
+        <text class="menu-label">最近对局</text>
+        <text class="menu-desc">最近 20 局战绩</text>
       </view>
       <view class="menu-item" @tap="onInventory">
         <text class="menu-icon">包</text>
@@ -192,6 +200,7 @@ function onLogout() {
 .menu-icon.daily { background: #4caf50; }
 .menu-icon.leaderboard { background: #8e44ad; }
 .menu-icon.challenge { background: #ff7043; }
+.menu-icon.history { background: #5b8c85; }
 .daily-item { border-color: #a5d6a7; background: #f1f8e9; }
 .menu-label {
   flex: none;

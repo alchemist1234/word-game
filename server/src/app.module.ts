@@ -27,6 +27,7 @@ import { MailModule } from './mail/mail.module'
 import { AnnouncementModule } from './announcement/announcement.module'
 import { OutboxModule } from './outbox/outbox.module'
 import { HealthModule } from './health/health.module'
+import { HistoryModule } from './history/history.module'
 import { RateLimitGuard } from './common/rate-limit.guard'
 import { entities as entityList } from './database/entities'
 
@@ -64,6 +65,7 @@ import { entities as entityList } from './database/entities'
     WordApplyModule,
     OutboxModule,
     HealthModule,
+    HistoryModule,
     AdminModule,
     SupportModule,
     MailModule,

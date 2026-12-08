@@ -9,6 +9,7 @@ import { UserEntity } from '../user/user.entity'
 import { ChallengeEntity } from './challenge.entity'
 import { ChallengeAttemptEntity } from './challenge-attempt.entity'
 import { AchievementService } from '../achievement/achievement.service'
+import { HistoryService } from '../history/history.service'
 
 export interface ChallengeSubmitResponse {
   saved: boolean
@@ -38,6 +39,7 @@ export class ChallengeService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly achievementService: AchievementService,
+    private readonly historyService: HistoryService,
   ) {}
 
   async create(userId: number, matchSessionId: string): Promise<{ challengeId: string }> {
@@ -213,6 +215,31 @@ export class ChallengeService {
       )
     }
     const rank = await this.getRank(challengeId, saved.attempt.score)
+    const challengerNickname = this.nicknameOf(
+      Number(saved.challenge.challengerId),
+      saved.challenge.challengerNickname,
+    )
+    await this.historyService.record({
+      userId,
+      kind: 'challenge',
+      sourceId: saved.attempt.matchSessionId,
+      score: saved.attempt.score,
+      outcome: saved.attempt.beat ? 'challenge_win' : 'challenge_lose',
+      rank,
+      foundCount: saved.attempt.foundCount,
+      endedAt: saved.attempt.createdAt,
+      summary: {
+        title: '好友挑战',
+        subtitle: saved.attempt.beat
+          ? `击败 ${challengerNickname}`
+          : `未超过 ${challengerNickname}`,
+        challengeId,
+        challengerNickname,
+        challengerScore: saved.challenge.challengerScore,
+        beat: saved.attempt.beat,
+        rank,
+      },
+    })
     return this.buildSubmitResponse(
       saved.attempt,
       saved.challenge,

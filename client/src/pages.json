@@ -45,6 +45,13 @@
       "style": { "navigationBarTitleText": "我的挑战" }
     },
     {
+      "path": "pages/History/index",
+      "style": {
+        "navigationBarTitleText": "最近对局",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/Rank/index",
       "style": { "navigationBarTitleText": "段位赛" }
     },

@@ -12,6 +12,7 @@ import { LeaderboardSnapshotEntity } from '../leaderboard/leaderboard-snapshot.e
 import { UserEntity } from '../user/user.entity'
 import { RankModule } from '../rank/rank.module'
 import { AchievementModule } from '../achievement/achievement.module'
+import { HistoryModule } from '../history/history.module'
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { AchievementModule } from '../achievement/achievement.module'
     DictionaryModule,
     RankModule,
     AchievementModule,
+    HistoryModule,
     TypeOrmModule.forFeature([DailyChallengeEntity, DailyAttemptEntity, DailyRewardClaimEntity, LeaderboardSnapshotEntity, UserEntity]),
   ],
   controllers: [DailyController],
